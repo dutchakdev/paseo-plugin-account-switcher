@@ -52,7 +52,9 @@ export class LoginSessions {
       userCode: null, canSubmitCode: false, error: null, expiresAt: new Date(Date.now() + duration).toISOString() },
       buffer: "", nativeSuccess: false, stopped: false, pendingCompletions: [] };
     this.entries.set(account.id, entry);
-    const env = { ...accountEnvironment(account, registry), BROWSER: "/usr/bin/true", NO_COLOR: "1", TERM: "dumb" };
+    const env: NodeJS.ProcessEnv = { ...accountEnvironment(account, registry), BROWSER: "/usr/bin/true", NO_COLOR: "1", TERM: "dumb" };
+    // The full Claude link exposes the OAuth state used to validate the pasted code.
+    if (account.provider === "claude") env.CLAUDE_CODE_FULL_SIGN_IN_LINK = "1";
     try {
       entry.process = (this.dependencies.createProcess ?? createLoginProcess)({ command,
         args: account.provider === "claude" ? ["auth", "login", "--claudeai"] : ["app-server", "--stdio"], env, cwd,
