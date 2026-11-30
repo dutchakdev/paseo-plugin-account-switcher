@@ -81,6 +81,8 @@ After sign-in, the plugin verifies the account and refreshes its limits. To chec
 
 Closing the dialog leaves **Continue sign-in** on the account. **Cancel sign-in** stops the process before releasing the profile. While sign-in is active, the account cannot be applied, made the default, or deleted. A failed start leaves the account available for **Retry sign-in** without creating a duplicate. Plugin reloads stop pending sign-ins; start again afterward.
 
+If a Claude attempt stays on **Preparing sign-in…** after updating Claude Code, update Account Switcher to 0.11.2 or later, then cancel the attempt and sign in again. The plugin requests Claude Code's full sign-in link to verify that the pasted code belongs to the current attempt.
+
 ### Manage accounts
 
 Open **Manage** for sign-in, limits, default, and rename actions. Each added account has a visible **Remove** button. Its confirmation explains any blockers and offers **Clear default** when needed. The host’s **Current CLI** entries explain why they cannot be removed. Account rows show identity, default status, and counts of current and pending agents.

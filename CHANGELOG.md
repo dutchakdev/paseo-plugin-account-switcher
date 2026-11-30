@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.2 - 2026-11-30
+
+### Fixed
+
+- Claude sign-in advances past **Preparing sign-in…** when Claude Code defaults to a shortened sign-in link. Account Switcher requests the full link so it can verify that the pasted authorization code belongs to the current attempt.
+
 ## 0.11.1 - 2026-11-28
 
 ### Changed

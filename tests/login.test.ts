@@ -52,6 +52,7 @@ it("keeps a split Claude URL private until its final delimiter and accepts only 
  f.fake.calls[0].onExit(0,true);
  await vi.waitFor(()=>expect(f.sessions.status(f.account.id,"attempt-one")).toMatchObject({status:"complete",authorizationUrl:null,userCode:null,canSubmitCode:false}));
  expect(f.fake.calls[0].env.BROWSER).toBe("/usr/bin/true");
+ expect(f.fake.calls[0].env.CLAUDE_CODE_FULL_SIGN_IN_LINK).toBe("1");
  expect(f.fake.calls[0].args).toEqual(["auth","login","--claudeai"]);
 });
 
