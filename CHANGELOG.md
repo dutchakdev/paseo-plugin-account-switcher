@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The current CLI account and saved copies of that login no longer disappear from Paseo's Usage view and sidebar summary while account switching is on. The plugin reports that login when its launcher owns the provider, preferring a saved account's name without duplicating the login.
+
 ## 0.11.2 - 2026-11-30
 
 ### Fixed
