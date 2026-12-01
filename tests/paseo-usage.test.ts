@@ -87,6 +87,14 @@ describe("discoverAccounts", () => {
       expect(discoverAccounts(state, global)).toEqual([]);
     }
   });
+  it("falls back to the system login when its saved copy cannot be reported", () => {
+    for (const overrides of [{ authStatus: "needs_auth" as const }, { loginToken: "pending" }, { identityKey: null }]) {
+      const same = account({ id: "personal", identityKey: claudeIdentity, ...overrides });
+      const state = registry(system, same);
+      state.integration = { enabled: true, error: null, providers: ["claude"] };
+      expect(discoverAccounts(state, global).map(a => a.input)).toEqual([{ accountId: system.id }]);
+    }
+  });
   it("compares identities only within a provider", () => {
     const codexSystem = account({ id: "system-codex", provider: "codex", source: "system", identityKey: codexIdentity });
     const claudeWithSameKey = account({ id: "odd", identityKey: codexIdentity });
