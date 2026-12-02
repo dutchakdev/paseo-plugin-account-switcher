@@ -145,7 +145,7 @@ paseo plugin enable account-switcher --host 127.0.0.1:6767
 | Limits stopped updating and Accounts says Check usage is off | The host's **Check usage** setting is off. The plugin makes no limit requests and offers no switch until it is on again. |
 | Account not confirmed | Select the intended account and apply it again while idle. Check the native agent status if reload still fails. |
 | Limits are stale or unavailable | Read the account error, freshness, and retry time. **Refresh** respects backoff; expired authentication needs sign-in. Unreported values are not inferred. |
-| Remove or sign-in is blocked | Select the account’s visible **Remove** button to see the blockers. Clear its default and pending selections, and switch all bound agents away. Archived agents also retain bindings. An agent that failed to start holds its account for at least 10 minutes. |
+| Remove or sign-in is blocked | Select the account’s visible **Remove** button to see the blockers. Clear its default and pending selections, and switch all bound agents away. Archived agents release the account on sign-in or removal; if one still runs a CLI, wait for it to stop, or restore and switch it. An agent that failed to start holds its account for at least 10 minutes. |
 | Claude says sign-in is unavailable | Read the credential-access error. An inaccessible macOS Keychain is different from signing out; restore access before using **Check sign-in**. See below for background daemons. |
 
 For loading failures:
@@ -155,7 +155,7 @@ paseo plugin ls account-switcher --host 127.0.0.1:6767
 paseo plugin logs account-switcher --host 127.0.0.1:6767
 ```
 
-A new agent that fails before registering in Paseo leaves an unconfirmed account reservation. The plugin releases it on a later check, at least 10 minutes after the start, once no CLI of that launch still runs and Paseo answers that the agent is gone. It does not release a potentially occupied profile merely because time has passed. Bindings for normally deleted agents are removed only after checking the complete agent list and the agent itself; archived bindings remain for resume.
+A new agent that fails before registering in Paseo leaves an unconfirmed account reservation. The plugin releases it on a later check, at least 10 minutes after the start, once no CLI of that launch still runs and Paseo answers that the agent is gone. It does not release a potentially occupied profile merely because time has passed. Bindings for normally deleted agents are removed only after checking the complete agent list and the agent itself; archived bindings remain for resume until their account is signed in again or removed.
 
 When reporting a problem, include versions, sanitized errors, and reproduction steps. Remove account identities, authorization links, one-time codes, tokens, and local paths you do not want to publish.
 

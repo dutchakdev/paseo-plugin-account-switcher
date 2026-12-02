@@ -25,6 +25,8 @@ export const BindingSchema = z.object({
   agentId: z.string(), provider: ProviderSchema,
   currentAccountId: z.string().nullable(), pendingAccountId: z.string().nullable(),
   status: z.enum(["ready", "switching", "error"]), error: z.string().nullable(),
+  // Set in the accounts snapshot for an agent Paseo lists as archived.
+  archived: z.boolean().optional(),
 });
 export type Binding = z.infer<typeof BindingSchema>;
 // `available`: the daemon found the provider CLI. `integrated`: its launches go through the account launcher.

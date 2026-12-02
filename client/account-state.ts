@@ -23,8 +23,9 @@ export function accountRemovalBlockers(account: Account, state: AccountState): s
   if (account.source === "system") blockers.push("This is the host’s CLI sign-in. Manage it in the CLI; it cannot be removed here.");
   if (account.login) blockers.push("Finish or cancel sign-in first.");
   if (state.defaults[account.provider] === account.id) blockers.push("Clear this account’s default first.");
-  if (state.bindings.some(binding => binding.currentAccountId === account.id || binding.pendingAccountId === account.id)) {
-    blockers.push("Switch agents to another account and clear pending selections first. Include archived agents you may resume.");
+  // An archived agent's binding is released when the account is removed; the server refuses if its CLI still runs.
+  if (state.bindings.some(binding => !binding.archived && (binding.currentAccountId === account.id || binding.pendingAccountId === account.id))) {
+    blockers.push("Switch agents to another account and clear pending selections first.");
   }
   return blockers;
 }
