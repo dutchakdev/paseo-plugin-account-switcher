@@ -241,6 +241,19 @@ describe("auth and config integration", () => {
     expect(config.providers.codex.command).toEqual(["user-replacement"]); expect(config.providers.other.command).toEqual(["other"]);
   });
 
+  it("accepts a lost patch response when Paseo confirms the expected launcher commands", async () => {
+    const { root, store, cli } = await fixture();
+    let config = { providers: { claude: { command: [process.execPath, cli] }, codex: { command: [process.execPath, cli] } } };
+    const patch = vi.fn(async (change) => {
+      config = { providers: { ...config.providers, ...change.providers } };
+      throw new Error("Configuration saved, response lost");
+    });
+    const paseo = { config: { get: async () => ({ config }), patch } } as unknown as PaseoApi;
+    await installIntegration(paseo, store);
+    expect(config.providers.codex.command).toEqual([launcherPath(root, "codex")]);
+    expect((await store.read()).integration).toMatchObject({ enabled: true, providers: ["claude", "codex"] });
+  });
+
   it("opens login in a safe Paseo workspace with argv arrays", async () => {
     const { root, store } = await fixture(); const account = await store.add("codex", "Account");
     await mkdir(account.home, { recursive: true });

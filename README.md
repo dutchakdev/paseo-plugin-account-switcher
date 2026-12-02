@@ -60,7 +60,7 @@ To review or change the source first, install a [local checkout](docs/installati
 1. In Paseo, turn on **Settings → Plugins → Enable plugins**.
 2. Check that `paseo plugin ls account-switcher` shows **running**, then open **Accounts** in the sidebar or **Accounts and limits** in the Command Center. An app without Paseo's current screen API shows the same Accounts through the older surface API.
 3. Accounts lists the sign-ins your daemon already uses as **Current CLI · Claude** and **Current CLI · Codex**. A provider without its CLI has no Current CLI entry.
-4. Turn on **Account switching** in Accounts. This is separate from Paseo's plugin switch: the plugin saves your original Claude and Codex commands and points Paseo at its launchers. It leaves running chats alone, and turning it off restores the original commands.
+4. Turn on **Account switching** in Accounts. This is separate from Paseo's plugin switch: the plugin saves your original Claude and Codex commands and points Paseo at its launchers. It leaves running chats alone, and turning it off restores the original commands. When you turn it back on, stopped chats that were on a managed account resume on **Current CLI**. A chat whose CLI is still running keeps its account. If Paseo cannot confirm the change, retry **Account switching** after the daemon reconnects.
 
 ## Add an account
 
