@@ -72,9 +72,10 @@ export function currentAccountName(state: AccountState, agentId: string, provide
 export function idleForSwitch(agent: {
   status: string;
   activeTurn?: unknown;
+  archivedAt?: string | null;
   pendingPermissions: readonly unknown[];
 } | null | undefined): boolean {
-  return Boolean(agent && agent.status === "idle" && !agent.activeTurn && agent.pendingPermissions.length === 0);
+  return Boolean(agent && (agent.status === "idle" || agent.status === "error") && !agent.archivedAt && !agent.activeTurn && agent.pendingPermissions.length === 0);
 }
 
 /** The model an agent runs, from its snapshot: running, then configured, then the `provider/model` suffix. */
