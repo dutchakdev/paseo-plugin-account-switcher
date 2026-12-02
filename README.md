@@ -225,4 +225,4 @@ Automated tests cover the implementation with synthetic accounts and provider re
 
 Licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies.
 
-For Paseo 0.19, use Node.js 22.16 or later on the daemon. This plugin also supports the earlier Paseo versions listed above.
+Paseo 0.19 requires Node.js `>=22.16.0` on the daemon. When a chat moves to another provider and has a binding to the previous one, the new provider starts on its Current CLI login. Choose an account for the new provider from the composer.

@@ -36,6 +36,19 @@ it("prepares while streaming and reloads only after explicit apply when idle",as
  expect((await f.store.read()).bindings[0].launchToken).toBeNull();
 });
 
+it("can select an account after Paseo changes the provider of the same chat",async()=>{
+ const {store,service,target,setBusy}=await fixture();
+ await store.prepare("same-chat","claude",null);
+ setBusy(false);
+ expect(await service.prepare("same-chat",target.id)).toMatchObject({
+  provider:"codex",currentAccountId:"system-codex",pendingAccountId:target.id,
+ });
+ await expect(service.apply("same-chat",target.id)).resolves.toMatchObject({
+  provider:"codex",currentAccountId:target.id,pendingAccountId:null,
+ });
+ expect((await store.read()).bindings).toHaveLength(1);
+});
+
 it("does not switch or bind new agents for a provider that integration does not include",async()=>{
  const f=await fixture();f.setBusy(false);
  await f.store.change(r=>{r.integration.providers=["claude"];r.defaults.codex=f.target.id;});

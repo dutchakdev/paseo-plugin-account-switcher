@@ -5,6 +5,7 @@
 ### Changed
 
 - Added compatibility coverage for Paseo 0.19.0-beta.1. Existing minimum Paseo versions still apply.
+- After switching a chat to another provider, the composer shows the new provider's account and can switch to a managed account.
 
 ### Fixed
 

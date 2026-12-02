@@ -97,7 +97,7 @@ export class SwitchService {
      if(!started)await store.change(r=>{
        const b=r.bindings.find(b=>b.agentId===agentId);
        if(!b||b.pendingAccountId!==prepared.pendingAccountId||b.status!=="ready"||b.launchToken!==null)return;
-       if(!before){r.bindings=r.bindings.filter(other=>other!==b);return;}
+       if(!before||before.provider!==prepared.provider){r.bindings=r.bindings.filter(other=>other!==b);return;}
        b.pendingAccountId=before.pendingAccountId;b.status=before.status;b.error=before.error;b.launchToken=before.launchToken;
      }).catch(failure=>console.error(`Could not put back the account selection of agent ${agentId}: ${failure instanceof Error?failure.message:String(failure)}`));
      throw error;
