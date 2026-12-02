@@ -85,6 +85,8 @@ If a Claude attempt stays on **Preparing sign-in…** after updating Claude Code
 
 If Claude shows **sign-in unavailable** after a Mac restarts, open **Keychain Access** on the Mac running Paseo and unlock the **login** keychain. Allow Claude Code to read its credentials if macOS prompts, then select **Check sign-in** in Accounts. The plugin preserves the saved account and its agent bindings while access is unavailable.
 
+If the chat’s **Account** window shows that switching is off, select **Enable switching** there. You can choose an account during a response and apply it after the turn finishes. You can also apply it after a turn ends in error, once any permission requests have cleared.
+
 ### Manage accounts
 
 Open **Manage** for sign-in, limits, default, and rename actions. Each added account has a visible **Remove** button. Its confirmation explains any blockers and offers **Clear default** when needed. The host’s **Current CLI** entries explain why they cannot be removed. Account rows show identity, default status, and counts of current and pending agents.
