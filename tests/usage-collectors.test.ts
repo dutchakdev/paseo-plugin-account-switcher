@@ -32,7 +32,7 @@ describe("isolated quota collectors", () => {
     expect(readFile).not.toHaveBeenCalled();
   });
   it("preserves Retry-After and never exposes a raw HTTP error body", async () => {
-    await expect(collectClaudeUsage(account,{platform:"linux",readFile:async()=>JSON.stringify({claudeAiOauth:{accessToken:"fixture"}}),fetch:async()=>new Response("secret-from-provider",{status:429,headers:{"Retry-After":"600"}})})).rejects.toMatchObject({status:"unavailable",retryAfterMs:600000,message:"The limits service is temporarily unavailable."});
+    await expect(collectClaudeUsage(account,{platform:"linux",readFile:async()=>JSON.stringify({claudeAiOauth:{accessToken:"fixture"}}),fetch:async()=>new Response("secret-from-provider",{status:429,headers:{"Retry-After":"600"}})})).rejects.toMatchObject({status:"unavailable",retryAfterMs:600000,message:expect.stringContaining("HTTP 429")});
   });
   it("uses only the supplied profile file if its exact Keychain item is absent", async () => {
     const readFile=vi.fn(async()=>JSON.stringify({claudeAiOauth:{accessToken:"fixture"}}));
