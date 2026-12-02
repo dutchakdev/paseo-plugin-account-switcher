@@ -102,7 +102,7 @@ To keep the default binding, for example when one provider holds both work and p
 
 Limits come from the plugin's last reading, so creating an agent does not wait for a provider's limits. It does run the official sign-in check for the default, and for each further account it tries.
 
-Before signing in again, switch agents away from that profile. To remove a managed account, clear its default and all current or pending selections first. Removal asks for confirmation. **Archived agents retain their account binding for resume**; restore and switch them before removing the account. **Current CLI** accounts cannot be removed.
+Before signing in again, switch agents away from that profile. To remove a managed account, clear its default and all current or pending selections first. Removal asks for confirmation. Archived agents keep their account for resume until you sign in to it again or remove it; that releases the account from them once their CLI has stopped. A released agent resumes on **Current CLI** and can be switched from the composer. **Current CLI** accounts cannot be removed.
 
 ### Start an agent on a chosen account
 
@@ -120,7 +120,7 @@ On Paseo 0.16 and later, name the account when importing a provider session into
 paseo import <session-id> --provider claude --label 'account-switcher.account=Work'
 ```
 
-The named account must be signed in and allowed by the provider's account switching settings. Paseo refuses the import if the plugin cannot select it. The label applies to the first import. Restoring an archived Paseo agent keeps its existing account.
+The named account must be signed in and allowed by the provider's account switching settings. Paseo refuses the import if the plugin cannot select it. The label applies to the first import. Restoring an archived Paseo agent keeps its existing account, unless that account was signed in again or removed while the agent was archived.
 
 
 ## Switch an existing chat
