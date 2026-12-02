@@ -224,3 +224,5 @@ Automated tests cover the implementation with synthetic accounts and provider re
 - [Paseo plugin reference](https://paseo.sh/docs/plugins/reference)
 
 Licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies.
+
+For Paseo 0.19, use Node.js 22.16 or later on the daemon. This plugin also supports the earlier Paseo versions listed above.

@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.11.3 - 2026-12-02
+
+### Changed
+
+- Added compatibility coverage for Paseo 0.19.0-beta.1. Existing minimum Paseo versions still apply.
 
 ### Fixed
 
