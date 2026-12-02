@@ -19,7 +19,7 @@ export function accountRemovalBlockers(account: Account, state: AccountState): s
   if (account.login) blockers.push("Finish or cancel sign-in first.");
   if (state.defaults[account.provider] === account.id) blockers.push("Clear this account’s default first.");
   if (state.bindings.some(binding => binding.currentAccountId === account.id || binding.pendingAccountId === account.id)) {
-    blockers.push("Switch agents to another account and clear pending selections first. Include archived agents you may resume.");
+    blockers.push("Switch agents to another account and clear pending selections first. Archived agents release their account by themselves.");
   }
   return blockers;
 }

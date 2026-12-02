@@ -33,6 +33,12 @@ const CREATION_WAIT=600000;
 // up. Failover also takes "error", which Paseo sets when a turn fails, before the plugin's turn_ended hook runs: the
 // launcher wrote the receipt when it started the CLI, so the receipt still names the account the agent started on.
 const STARTED=["idle","running"],STARTED_FOR_FAILOVER=[...STARTED,"error"];
+// An agent in these states may be using its account's profile right now.
+const ACTIVE=["running","initializing"];
+/** Whether a binding names a plugin-managed account, current, launching or selected; the system account needs no release. */
+function holdsManagedAccount(binding:StoredBinding):boolean{
+ return [binding.currentAccountId,binding.launchAccountId,binding.pendingAccountId].some(id=>id!==null&&id!==`system-${binding.provider}`);
+}
 export class AccountController {
  readonly store:AccountStore;
  readonly ready:Promise<void>;
@@ -105,30 +111,41 @@ export class AccountController {
   const before=await this.store.read();
   if(!before.bindings.length)return;
   const captured=new Map(before.bindings.map(binding=>[binding.agentId,JSON.stringify(binding)]));
-  const existing=new Set<string>(),cursors=new Set<string>();
+  const existing=new Set<string>(),archived=new Set<string>(),cursors=new Set<string>();
   let cursor:string|undefined,complete=false;
   try{
    for(let page=0;page<1000;page++){
     const result=await paseo.agents.list({filter:{includeArchived:true},page:{limit:200,...(cursor?{cursor}:{})}});
     if(!Array.isArray(result.entries)||typeof result.pageInfo?.hasMore!=="boolean")return;
-    for(const entry of result.entries){const id=entry.agent?.id;if(typeof id!=="string"||!id||existing.has(id))return;existing.add(id);}
+    for(const entry of result.entries){const id=entry.agent?.id;if(typeof id!=="string"||!id||existing.has(id))return;existing.add(id);if(entry.agent.archivedAt)archived.add(id);}
     if(!result.pageInfo.hasMore){if(result.pageInfo.nextCursor!==null)return;complete=true;break;}
     const next=result.pageInfo.nextCursor;if(typeof next!=="string"||!next||cursors.has(next))return;cursors.add(next);cursor=next;
    }
   }catch{return;}
   if(!complete)return;
   // The list leaves agents out, those in background workspaces among them, so only Paseo's answer for the agent itself proves it is gone.
-  const now=Date.now(),gone=new Set<string>();
+  const now=Date.now(),gone=new Set<string>(),released=new Set<string>();
   for(const binding of before.bindings){
-   if(existing.has(binding.agentId)||this.applying.has(binding.agentId)||binding.status==="switching")continue;
+   if(this.applying.has(binding.agentId)||binding.status==="switching")continue;
+   // An archived agent keeps its binding forever, and with it a lock on its account's sign-in and removal. Its managed
+   // account is released once Paseo confirms the agent is archived and not running: unarchived, it starts on the system
+   // CLI, whose transcripts its profile shares, and can be switched again from the composer.
+   if(archived.has(binding.agentId)&&holdsManagedAccount(binding)){
+    const live=await paseo.agents.ref(binding.agentId).refresh().catch(()=>undefined);
+    if(live?.agent.archivedAt&&!ACTIVE.includes(live.agent.status))released.add(binding.agentId);
+    continue;
+   }
+   if(existing.has(binding.agentId))continue;
    if(!binding.registrationObserved&&binding.currentAccountId===null&&!await this.creationOver(binding,now))continue;
    const known=await paseo.agents.ref(binding.agentId).refresh().then(found=>!!found,()=>undefined);
    if(known)existing.add(binding.agentId);else if(known===false)gone.add(binding.agentId);
   }
   await this.store.change(r=>{
    r.bindings=r.bindings.filter(binding=>{
+    const unchanged=captured.get(binding.agentId)===JSON.stringify(binding)&&!this.applying.has(binding.agentId)&&binding.status!=="switching";
+    if(released.has(binding.agentId)&&unchanged)return false;
     if(existing.has(binding.agentId)){binding.registrationObserved=true;return true;}
-    if(captured.get(binding.agentId)!==JSON.stringify(binding)||this.applying.has(binding.agentId)||binding.status==="switching")return true;
+    if(!unchanged)return true;
     if(gone.has(binding.agentId))return false;
     // session_open runs before native creation/registration, so a new agent's binding that has never appeared in Paseo
     // may belong to a creation still under way. A binding from before 0.9 starts its wait here.

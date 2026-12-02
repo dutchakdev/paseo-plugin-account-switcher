@@ -28,7 +28,7 @@ describe("removal confirmation", () => {
     const blockers = accountRemovalBlockers({ ...account, login: { sessionId: "login", mode: "browser" } }, busy);
     expect(blockers).toHaveLength(3);
     expect(blockers.join(" ")).toContain("default");
-    expect(blockers.join(" ")).toContain("archived");
+    expect(blockers.join(" ")).toContain("Archived agents");
     expect(accountRemovalBlockers(account, { ...state, bindings: [{ currentAccountId: "other", pendingAccountId: account.id }] } as AccountState)).toHaveLength(1);
   });
   it("keeps the host CLI account outside plugin-owned deletion", () => {
