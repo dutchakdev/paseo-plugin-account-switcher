@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.4 - 2026-12-02
+
+### Fixed
+
+- Turning account switching back on releases old account reservations for stopped chats and keeps the account of any chat whose CLI is still running. A lost Paseo response no longer rolls back an account that the launcher may already be using.
+
 ## 0.11.3 - 2026-12-02
 
 ### Changed

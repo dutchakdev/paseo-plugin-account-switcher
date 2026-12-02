@@ -62,7 +62,9 @@ beforeEach(() => {
   mocks.removeAccountCredentials.mockReset().mockResolvedValue(undefined);
   mocks.prepareRuntime.mockReset().mockResolvedValue(undefined);
   mocks.reconcileIntegration.mockReset().mockResolvedValue(undefined);
-  mocks.installIntegration.mockReset().mockResolvedValue(undefined);
+  mocks.installIntegration.mockReset().mockImplementation(async (_paseo, _store, prepare) => {
+    await prepare?.(["codex", "claude"]);
+  });
   mocks.renewExpiredClaudeToken.mockReset().mockResolvedValue(false);
   mocks.execFile.mockReset().mockImplementation((...args: unknown[]) => { (args.at(-1) as (error: null, stdout: string) => void)(null, ""); });
   mocks.usage.close.mockResolvedValue(undefined);
@@ -552,7 +554,8 @@ describe("confirmation token lifecycle", () => {
     it("gives a launch that overlaps re-enabling the account the registry ends on", async () => {
       const { controller } = await parkedAgent(spawnSync(process.execPath, ["-e", ""]).pid!);
       // The agent relaunches as soon as Paseo runs the launcher again, before the integration change returns.
-      mocks.installIntegration.mockImplementation(async (_paseo: unknown, store: AccountStore) => {
+      mocks.installIntegration.mockImplementation(async (_paseo, store: AccountStore, prepare) => {
+        await prepare(["codex"]);
         await store.change(r => { r.integration.enabled = true; });
         const b = (await store.read()).bindings[0];
         await writeFile(join(store.root, "receipts", "parked-agent.json"), JSON.stringify({ accountId: b.launchAccountId ?? b.currentAccountId, launchToken: b.launchToken, pid: process.pid, at: new Date().toISOString() }));
@@ -563,7 +566,28 @@ describe("confirmation token lifecycle", () => {
       expect((await controller.store.read()).bindings[0]).toMatchObject({ currentAccountId: "system-codex", launchToken: null, status: "ready" });
     });
 
-    it("leaves one parked when enabling integration fails", async () => {
+    it("preserves a launch made during an unconfirmed enable and recovers it on retry", async () => {
+      const { controller } = await parkedAgent();
+      await mkdir(join(controller.store.root, "receipts"), { recursive: true });
+      mocks.installIntegration.mockImplementationOnce(async (_paseo, store: AccountStore, prepare) => {
+        await prepare(["codex"]);
+        const b = (await store.read()).bindings[0];
+        await writeFile(join(store.root, "receipts", "parked-agent.json"), JSON.stringify({
+          accountId: b.launchAccountId, launchToken: b.launchToken, pid: process.pid, at: new Date().toISOString(),
+        }));
+        throw new Error("Could not confirm Paseo provider integration.");
+      });
+      await expect(controller.integration(paseo, true)).rejects.toThrow("Could not confirm Paseo provider integration.");
+      expect((await controller.store.read()).bindings[0]).toMatchObject({
+        launchAccountId: "system-codex", currentAccountId: null, status: "error",
+      });
+      await controller.integration(paseo, true);
+      expect((await controller.store.read()).bindings[0]).toMatchObject({
+        launchAccountId: "system-codex", currentAccountId: "system-codex", status: "ready",
+      });
+    });
+
+    it("leaves one parked when enabling integration fails before preparing a launch", async () => {
       const { controller, account } = await parkedAgent();
       mocks.installIntegration.mockRejectedValue(new Error("Paseo did not apply provider integration."));
       await expect(controller.integration(paseo, true)).rejects.toThrow("Paseo did not apply provider integration.");
