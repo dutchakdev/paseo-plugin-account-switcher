@@ -6,7 +6,7 @@ import { Text, View } from "react-native";
 import { cancelLogin, checkLogin, refreshUsage, removeAccount, renameAccount, setDefaultAccount, startLogin,
   type Account, type AccountState, type LoginSession, type UsageSnapshot } from "../shared/contracts";
 import type { AccountsProps } from "./accounts";
-import { accountRemovalBlockers, signInFeedback } from "./account-state";
+import { accountRemovalBlockers, signInFeedback, visibleSignInFeedback } from "./account-state";
 import { body, Button, Field, heading, muted, Notice, QuotaSummary, row, StatusDot, toneColor } from "./components";
 import { useAction } from "./data";
 import { accountStatus, errorMessage } from "./format";
@@ -58,8 +58,7 @@ export function AccountCard({ account, state, snapshot, checksOff, now, theme, l
     <Button theme={theme} disabled={busy} onPress={() => beginLogin("browser")}>Use browser</Button>
   </> : <Button theme={theme} variant="primary" disabled={busy} onPress={() => beginLogin()}>Sign in</Button>;
   const meta = [account.email, !managed ? "Host CLI" : null, inUse ? `${inUse} agent${inUse === 1 ? "" : "s"}` : null, pending ? `${pending} pending` : null].filter(Boolean).join(" · ");
-  const recovery = !loginSession && account.authStatus !== "ready" && (!snapshot?.error || snapshot.status === "needs_auth") ? signInFeedback(account) : null;
-  const visibleNotice = notice?.tone === "success" || !snapshot?.error || snapshot.status === "needs_auth" ? notice || recovery : null;
+  const visibleNotice = visibleSignInFeedback(account, notice);
   return <SettingsCard><View accessibilityLabel={`Account ${account.label}`} style={{ padding: layout.compact ? 12 : 16, gap: 10, minWidth: 0 }}>
     <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, flexWrap: "wrap" }}>
       <View style={{ flex: 1, minWidth: 160, gap: 4 }}>
@@ -91,7 +90,7 @@ export function AccountCard({ account, state, snapshot, checksOff, now, theme, l
       : account.authStatus !== "ready" ? <View style={row}><Button theme={theme} disabled={busy} onPress={checkSignIn}>{busy ? "Checking…" : "Check sign-in"}</Button></View> : null}
     {panel === "none" && visibleNotice ? <Notice theme={theme} tone={visibleNotice.tone}>{visibleNotice.text}</Notice> : null}
     {panel === "none" && action.error ? <Notice theme={theme} tone="danger">{errorMessage(action.error)}</Notice> : null}
-    <QuotaSummary theme={theme} snapshot={snapshot} now={now} compact={layout.compact} hideAuth={Boolean(needsLogin || recovery || notice)}
+    <QuotaSummary theme={theme} snapshot={snapshot} now={now} compact={layout.compact} hideAuth={Boolean(needsLogin || visibleNotice)}
       onRefresh={loginSession || checksOff ? undefined : () => action.run(() => refresh({ accountId: account.id }))} refreshing={busy} />
     {panel !== "none" ? <Modal title={panel === "remove" ? `Remove “${account.label}”?` : panel === "rename" ? "Rename account" : account.label} open onOpenChange={open => { if (!open) setPanel("none"); }}>
       <Modal.Content>

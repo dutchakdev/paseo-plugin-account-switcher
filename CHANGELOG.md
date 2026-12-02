@@ -6,6 +6,14 @@
 
 - Signing in again to an account, or removing it, is no longer refused forever when only archived agents use it. Either action now releases the account from archived agents whose CLI has stopped; such an agent resumes on **Current CLI**. Archived agents no longer count against the account in Accounts. An archived agent whose CLI still runs keeps the account, and the error now says so.
 
+## 0.11.4 - 2026-12-02
+
+### Fixed
+
+- Accounts shows Claude sign-in recovery steps when macOS Keychain access is blocked, even when the limits check fails at the same time. A limits check blocked by unverified sign-in now asks you to check sign-in.
+- A temporary failure to read Paseo provider settings no longer turns off account switching or clears pending launch confirmations. The current operation can be retried when the host responds.
+- Enable account switching directly from the chat’s Account window. If the last turn ended in error, apply a new account once the agent has no active turn or pending permissions.
+
 ## 0.11.3 - 2026-12-02
 
 ### Changed

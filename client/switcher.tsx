@@ -2,7 +2,7 @@ import { useAgent, usePaseo, useRpc, type PluginHostProps } from "@getpaseo/plug
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { Pressable, Text, View } from "react-native";
-import { applySwitch, cliName, missingCli, prepareSwitch, refreshUsage } from "../shared/contracts";
+import { applySwitch, cliName, missingCli, prepareSwitch, refreshUsage, setIntegration } from "../shared/contracts";
 import { body, Button, heading, InlineAction, muted, Notice, QuotaSummary, row, StatusDot, tabular } from "./components";
 import { useAccountsData, useAction, useNow } from "./data";
 import { currentAccount, currentAccountName, errorMessage, agentModel, idleForSwitch, providerName, supportedProvider, switchRisk, usageSummary } from "./format";
@@ -24,6 +24,7 @@ export function AgentSwitcher({ theme, host, agentId, onChanged, openAccounts, c
   }), [agent, cache, agentKey]);
   const { accounts, usage } = useAccountsData(host.id);
   const prepare = useRpc(prepareSwitch);
+  const integration = useRpc(setIntegration);
   const apply = useRpc(applySwitch);
   const refresh = useRpc(refreshUsage);
   const action = useAction(host.id, onChanged);
@@ -40,14 +41,15 @@ export function AgentSwitcher({ theme, host, agentId, onChanged, openAccounts, c
   const enabled = Boolean(status?.available && status.integrated);
   const off = !state || !provider || enabled ? null
     : !state.providers[provider].available ? missingCli(provider)
+    : state.integration.error ? state.integration.error
     : state.integration.enabled ? `Account switching is off for ${cliName[provider]}. Enable it in Accounts.`
     : "Account switching is disabled in Accounts.";
-  const idle = !live.error && idleForSwitch(live.data) && selected?.status === "idle" && selected.attentionReason !== "permission";
+  const idle = !live.error && idleForSwitch(live.data) && selected?.attentionReason !== "permission";
   const switching = binding?.status === "switching";
   const disabled = action.isPending || switching || !enabled;
   const candidates = state?.accounts.filter((account) => account.provider === provider) ?? [];
   const agentState = live.isPending ? { text: "checking agent status", tone: "muted" as const }
-    : idle ? { text: "agent idle", tone: "success" as const } : { text: "agent busy · apply after the response", tone: "warning" as const };
+    : idle ? { text: live.data?.status === "error" ? "agent stopped · ready to switch" : "agent idle", tone: "success" as const } : { text: "agent busy · apply after the response", tone: "warning" as const };
   const leave = () => { close(); openAccounts(); };
   const risk = pending ? switchRisk({ label: pending.label, models: usage.data?.accounts.find((item) => item.accountId === pending.id)?.models }, agentModel(live.data)) : null;
   return <View style={{ gap: 12, minWidth: 0 }}>
@@ -66,7 +68,9 @@ export function AgentSwitcher({ theme, host, agentId, onChanged, openAccounts, c
     {!provider && !live.isPending ? <Notice theme={theme}>Account switching is available for Claude and Codex only.</Notice> : null}
     {off ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <View style={{ flex: 1, minWidth: 0 }}><Notice theme={theme} tone="warning">{off}</Notice></View>
-      <InlineAction theme={theme} onPress={leave}>Open</InlineAction>
+      {status?.available
+        ? <InlineAction theme={theme} disabled={action.isPending} onPress={() => action.run(() => integration({ enabled: true }))}>Enable switching</InlineAction>
+        : <InlineAction theme={theme} onPress={leave}>Open Accounts</InlineAction>}
     </View> : null}
     {unconfirmed
       ? <Notice theme={theme} tone="warning">Account not confirmed. Choose an account below and apply it when the agent is idle.</Notice>
