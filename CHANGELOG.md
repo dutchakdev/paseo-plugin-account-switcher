@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.5 - 2026-12-02
+
+### Fixed
+
+- Claude usage reads share a five-minute minimum interval across polling, Refresh, and chat activity. HTTP 429 shows a separate retry countdown and respects the provider’s retry window, including after a restart.
+
 ## 0.11.4 - 2026-12-02
 
 ### Fixed

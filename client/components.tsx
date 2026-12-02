@@ -3,7 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, Text, TextInput, View, type TextInputProps, type TextStyle, type ViewStyle } from "react-native";
 import type { UsageSnapshot, UsageWindow } from "../shared/contracts";
-import { freshness, localDate, percent, quotaTone, remainingPercent, shortCountdown, splitWindows, targetSlop, windowIsExpired, windowLength, type Tone } from "./format";
+import { freshness, localDate, percent, quotaTone, remainingPercent, shortCountdown, shortDuration, splitWindows, targetSlop, windowIsExpired, windowLength, type Tone } from "./format";
 
 export type ThemeProps = { theme: PluginTheme };
 export const row: ViewStyle = { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 };
@@ -143,6 +143,8 @@ export function QuotaSummary({ theme, snapshot, now, compact, onRefresh, refresh
   if (hideAuth && snapshot?.status === "needs_auth") return null;
   const { known, unknown } = snapshot ? splitWindows(snapshot.windows) : { known: [], unknown: [] };
   const fresh = freshness(snapshot, now);
+  const nextAttempt = snapshot?.nextRetryAt ? Date.parse(snapshot.nextRetryAt) : NaN;
+  const waiting = nextAttempt > now;
   const detailsTitle = unknown.length ? `${unknown.length} more without data · details` : "Details";
   return <View style={{ gap: 8 }}>
     {known.length ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: compact ? 8 : 10 }}>
@@ -156,7 +158,7 @@ export function QuotaSummary({ theme, snapshot, now, compact, onRefresh, refresh
         <StatusDot theme={theme} tone={fresh.tone} />
         <Text style={{ ...muted(theme), color: fresh.tone === "muted" ? theme.colors.foregroundMuted : toneColor(theme, fresh.tone) }}>{fresh.text}{snapshot?.plan ? ` · ${snapshot.plan}` : ""}</Text>
       </View>
-      {onRefresh ? <InlineAction theme={theme} disabled={refreshing} onPress={onRefresh}>{refreshing ? "Refreshing…" : "Refresh"}</InlineAction> : null}
+      {onRefresh ? <InlineAction theme={theme} disabled={refreshing || waiting} onPress={onRefresh}>{refreshing ? "Refreshing…" : waiting ? `Refresh in ${shortDuration(nextAttempt - now)}` : "Refresh"}</InlineAction> : null}
     </View>
     {snapshot && (snapshot.windows.length > 0 || snapshot.fetchedAt || snapshot.nextRetryAt) ? <Disclosure theme={theme} title={detailsTitle} open={open} onToggle={() => setOpen(!open)}>
       <View style={{ gap: 4, paddingLeft: 18 }}>

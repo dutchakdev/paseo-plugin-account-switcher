@@ -109,6 +109,62 @@ describe("usage service", () => {
     expect((await service.refresh())[0]).toMatchObject({status:"needs_auth",windows:[],fetchedAt:null});
     await service.close();
   });
+  it("shares a five-minute Claude request interval across scheduler, manual refresh and sign-in invalidation", async () => {
+    let now = 0;
+    const claude: QuotaAccount = { ...account, provider: "claude" };
+    const fetchUsage = vi.fn(async () => result);
+    const service = createUsageService({ getAccounts: async () => [claude], fetchUsage, now: () => now });
+    try {
+      expect((await service.refresh())[0]).toMatchObject({ status: "ok", nextRetryAt: new Date(300000).toISOString() });
+      service.start();
+      now = 60000;
+      await service.list({ visible: true });
+      await service.refresh("a");
+      service.invalidate("a");
+      expect((await service.refresh("a"))[0]).toMatchObject({ status: "unavailable", nextRetryAt: new Date(300000).toISOString() });
+      expect(fetchUsage).toHaveBeenCalledTimes(1);
+      now = 300000;
+      expect((await service.refresh("a"))[0]?.status).toBe("ok");
+      expect(fetchUsage).toHaveBeenCalledTimes(2);
+    } finally { await service.close(); }
+  });
+
+  it("honors a Claude 429 through restart while restoring only verified saved limits", async () => {
+    let now = 0, limited = false;
+    const directory = await mkdtemp(join(tmpdir(), "claude-usage-backoff-"));
+    const cachePath = join(directory, "usage.json");
+    const claude: QuotaAccount = { ...account, provider: "claude", requireIdentityVerification: true, credentialVersion: "present:current" };
+    let proof = false;
+    const fetchUsage = vi.fn(async () => {
+      if (limited) throw new UsageError("unavailable", "rate_limited", 600000);
+      return result;
+    });
+    const options = { cachePath, now: () => now, fetchUsage, getAccounts: async (input?: {verifyAccountId?: string}) => {
+      proof ||= Boolean(input?.verifyAccountId);
+      return [{ ...claude, identityCredentialVersion: proof ? claude.credentialVersion : undefined }];
+    } };
+    let service = createUsageService(options);
+    try {
+      await service.refresh();
+      now = 300000;
+      limited = true;
+      expect((await service.refresh("a"))[0]).toMatchObject({ status: "stale", windows: result.windows, error: expect.stringContaining("HTTP 429"), nextRetryAt: new Date(900000).toISOString() });
+      await service.close();
+      proof = false;
+      service = createUsageService(options);
+      expect((await service.list())[0]?.windows).toEqual([]);
+      expect((await service.refresh("a"))[0]).toMatchObject({ status: "stale", windows: result.windows, nextRetryAt: new Date(900000).toISOString() });
+      expect(fetchUsage).toHaveBeenCalledTimes(2);
+      now = 900000;
+      limited = false;
+      expect((await service.refresh("a"))[0]?.status).toBe("ok");
+      expect(fetchUsage).toHaveBeenCalledTimes(3);
+    } finally {
+      await service.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("shares in-flight work for an account and runs at most two collectors", async () => {
     const accounts = [account,{...account,id:"b"},{...account,id:"c"}];
     let active = 0; let peak = 0;
