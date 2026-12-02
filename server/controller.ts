@@ -94,7 +94,7 @@ export class AccountController {
   await this.ready;
   const registry=state??await this.store.read(),known=boundAccount(registry,agentId,provider);
   if(known)return known;
-  const binding=registry.bindings.find(b=>b.agentId===agentId);
+  const binding=registry.bindings.find(b=>b.agentId===agentId&&b.provider===provider);
   return binding&&await this.confirmLaunch(paseo,registry,binding,STARTED_FOR_FAILOVER)?binding.launchAccountId:null;
  }
  async observeAgentRegistration(agentId:string){
