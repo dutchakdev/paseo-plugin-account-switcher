@@ -21,6 +21,7 @@ export class UsageError extends Error {
   constructor(public readonly status: "needs_auth" | "unavailable", public readonly code: string, public readonly retryAfterMs?: number) {
     super(code === "keychain_unavailable" ? "Cannot access macOS Keychain. Unlock it and allow Claude Code to read its credentials, then check sign-in again."
       : code === "credential_read_failed" ? "Cannot read saved credentials. Check profile permissions and, on macOS, unlock Keychain and allow Claude Code access."
+      : code === "identity_unverified" || code === "response_identity_unverified" ? "Limits require a verified sign-in. Check sign-in in Accounts."
       : status === "needs_auth" ? "Sign in again to retrieve limits." : "The limits service is temporarily unavailable.");
   }
 }

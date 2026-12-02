@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Accounts shows Claude sign-in recovery steps when macOS Keychain access is blocked, even when the limits check fails at the same time. A limits check blocked by unverified sign-in now asks you to check sign-in.
+
 ## 0.11.3 - 2026-12-02
 
 ### Changed
