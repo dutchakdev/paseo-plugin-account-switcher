@@ -65,7 +65,7 @@ export function createClientRuntime(client: PluginClientContext, icon: PluginBut
       removePill(agent.id); return;
     }
     const current = state ? currentAccount(state, agent.id, provider) : undefined;
-    const binding = state?.bindings.find((item) => item.agentId === agent.id);
+    const binding = state?.bindings.find((item) => item.agentId === agent.id && item.provider === provider);
     const summary = usageSummary(usage.find((item) => item.accountId === current?.id));
     const label = !state ? "Account · loading…" : `${currentAccountName(state, agent.id, provider)} · ${summary}${binding?.pendingAccountId ? " →" : ""}${dataError ? " · error" : ""}`;
     const title = `${label}. Choose an account and view limits`;

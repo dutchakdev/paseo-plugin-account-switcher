@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.3 - 2026-12-02
+
+### Changed
+
+- Added compatibility coverage for Paseo 0.19.0-beta.1. Existing minimum Paseo versions still apply.
+- After switching a chat to another provider, the composer shows the new provider's account and can switch to a managed account.
+
+### Fixed
+
+- The current CLI account and saved copies of that login no longer disappear from Paseo's Usage view and sidebar summary while account switching is on. The plugin reports that login when its launcher owns the provider, preferring a saved account's name without duplicating the login.
+
 ## 0.11.2 - 2026-11-30
 
 ### Fixed

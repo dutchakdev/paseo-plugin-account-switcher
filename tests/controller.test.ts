@@ -513,6 +513,7 @@ describe("confirmation token lifecycle", () => {
     await controller.store.change(r => { r.integration.enabled = true; r.defaults.codex = account.id; });
     expect(await controller.accountOf(paseo, "never-bound", "codex")).toBe("system-codex");
     await controller.switcher(paseo).bindNewAgent("scheduled", "codex");
+    expect(await controller.accountOf(paseo, "scheduled", "claude")).toBe("system-claude");
     const token = (await controller.store.read()).bindings[0].launchToken;
     // No receipt yet: the agent is on no known account, and nothing changes.
     expect(await controller.accountOf(paseo, "scheduled", "codex")).toBeNull();

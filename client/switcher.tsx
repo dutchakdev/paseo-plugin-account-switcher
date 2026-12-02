@@ -30,7 +30,7 @@ export function AgentSwitcher({ theme, host, agentId, onChanged, openAccounts, c
   const now = useNow();
   const state = accounts.data;
   const provider = supportedProvider(selected?.provider ?? live.data?.provider ?? "");
-  const binding = state?.bindings.find((item) => item.agentId === agentId);
+  const binding = state?.bindings.find((item) => item.agentId === agentId && item.provider === provider);
   const current = state && provider ? currentAccount(state, agentId, provider) : undefined;
   const unconfirmed = Boolean(binding && binding.currentAccountId === null);
   const pending = state?.accounts.find((account) => account.id === binding?.pendingAccountId);

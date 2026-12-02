@@ -57,14 +57,14 @@ export function usageSummary(snapshot: UsageSnapshot | undefined, now = Date.now
 }
 
 export function currentAccount(state: AccountState, agentId: string, provider: Provider): Account | undefined {
-  const binding = state.bindings.find((item) => item.agentId === agentId);
+  const binding = state.bindings.find((item) => item.agentId === agentId && item.provider === provider);
   if (binding && binding.currentAccountId === null) return undefined;
   const id = binding ? binding.currentAccountId : `system-${provider}`;
   return state.accounts.find((account) => account.id === id);
 }
 
 export function currentAccountName(state: AccountState, agentId: string, provider: Provider): string {
-  const binding = state.bindings.find((item) => item.agentId === agentId);
+  const binding = state.bindings.find((item) => item.agentId === agentId && item.provider === provider);
   if (binding && binding.currentAccountId === null) return "Account not confirmed";
   return currentAccount(state, agentId, provider)?.label ?? "Account unknown";
 }
