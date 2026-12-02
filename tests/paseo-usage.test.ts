@@ -4,7 +4,7 @@ import { hashAccountKey, UsageScopeSchema, type UsageSourceRegistration } from "
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { discoverAccounts, registerPaseoUsage, usageKey, usageReport } from "../server/paseo-usage";
 import { parseClaudeUsage, parseCodexUsage } from "../server/usage/parsers";
-import type { StoredAccount } from "../server/store";
+import type { Registry, StoredAccount } from "../server/store";
 import type { UsageSnapshot, UsageWindow } from "../shared/contracts";
 
 // Identities as the probes produce them: Claude hashes email and organisation, Codex uses the ChatGPT account ID.
@@ -17,7 +17,7 @@ const account = (overrides: Partial<StoredAccount> & Pick<StoredAccount, "id">):
   createdAt: "2026-10-01T00:00:00.000Z", home: `/profiles/${overrides.id}`, identityKey: claudeIdentity, generation: 1, loginToken: null,
   ...overrides,
 });
-const registry = (...accounts: StoredAccount[]) => ({ accounts });
+const registry = (...accounts: StoredAccount[]) => ({ accounts, integration: { enabled: false, error: null, providers: ["claude", "codex"] } as Registry["integration"] });
 
 describe("usageKey", () => {
   it("keeps a Codex account ID as it is", () => {
@@ -53,6 +53,47 @@ describe("discoverAccounts", () => {
   it("leaves out the system account and a managed account that is the same login", () => {
     const same = account({ id: "same", label: "Same login", identityKey: claudeIdentity });
     expect(discoverAccounts(registry(system, same), global)).toEqual([]);
+  });
+  it.each(["claude", "codex"] as const)("reports the %s system account while its launcher owns the provider", (provider) => {
+    const current = account({ id: `system-${provider}`, source: "system", provider });
+    const state = registry(current);
+    state.integration = { enabled: true, error: null, providers: [provider] };
+    expect(discoverAccounts(state, global).map(a => a.input)).toEqual([{ accountId: current.id }]);
+    state.integration.enabled = false;
+    expect(discoverAccounts(state, global)).toEqual([]);
+  });
+  it("prefers a managed name for the system login and keeps other accounts while integrated", () => {
+    const same = account({ id: "personal", label: "Personal", identityKey: claudeIdentity });
+    const duplicate = account({ ...same, id: "copy" });
+    const work = account({ id: "work", identityKey: otherClaudeIdentity });
+    const state = registry(system, same, duplicate, work);
+    state.integration = { enabled: true, error: null, providers: ["claude"] };
+    expect(discoverAccounts(state, global)).toEqual([
+      { key: usageKey("claude", claudeIdentity), label: "Personal", harness: "Claude Code", input: { accountId: "personal" } },
+      { key: usageKey("claude", otherClaudeIdentity), label: "work", harness: "Claude Code", input: { accountId: "work" } },
+    ]);
+  });
+  it("leaves unowned providers to Paseo even when another provider is integrated", () => {
+    const current = account({ id: "system-codex", source: "system", provider: "codex", identityKey: codexIdentity });
+    const same = account({ id: "personal", provider: "codex", identityKey: codexIdentity });
+    const state = registry(system, current, same);
+    state.integration = { enabled: true, error: null, providers: ["claude"] };
+    expect(discoverAccounts(state, global).map(a => a.input)).toEqual([{ accountId: system.id }]);
+  });
+  it("does not report unverified or mid-login system accounts while integrated", () => {
+    for (const overrides of [{ authStatus: "needs_auth" as const }, { loginToken: "pending" }, { identityKey: null }]) {
+      const state = registry(account({ ...system, ...overrides }));
+      state.integration.enabled = true;
+      expect(discoverAccounts(state, global)).toEqual([]);
+    }
+  });
+  it("falls back to the system login when its saved copy cannot be reported", () => {
+    for (const overrides of [{ authStatus: "needs_auth" as const }, { loginToken: "pending" }, { identityKey: null }]) {
+      const same = account({ id: "personal", identityKey: claudeIdentity, ...overrides });
+      const state = registry(system, same);
+      state.integration = { enabled: true, error: null, providers: ["claude"] };
+      expect(discoverAccounts(state, global).map(a => a.input)).toEqual([{ accountId: system.id }]);
+    }
   });
   it("compares identities only within a provider", () => {
     const codexSystem = account({ id: "system-codex", provider: "codex", source: "system", identityKey: codexIdentity });
@@ -278,6 +319,24 @@ describe("registerPaseoUsage", () => {
     ]);
     expect(fake.store.read).toHaveBeenCalled();
     expect(await source?.discover({ kind: "session", provider: "claude", env: {} })).toEqual([]);
+  });
+  it("publishes the current login with pinnable cached limits and follows integration changes", async () => {
+    const current = account({ id: "system-codex", source: "system", provider: "codex", identityKey: codexIdentity });
+    const personal = account({ id: "personal", label: "Personal", provider: "codex", identityKey: codexIdentity });
+    const work = account({ id: "work", provider: "codex", identityKey: "work-codex-account" });
+    const state = registry(current, personal, work);
+    state.integration = { enabled: true, error: null, providers: ["codex"] };
+    const { source, fake } = register([snapshot({ accountId: "personal", provider: "codex", windows: [weekly] })]);
+    fake.store.read.mockImplementation(async () => state);
+    const accounts = await source!.discover({ kind: "global" });
+    expect(accounts.map(a => a.label)).toEqual(["Personal", "work"]);
+    expect(await source!.fetch(accounts[0]!.input)).toMatchObject({
+      status: "available", windows: [{ id: "weekly", summary: true, usedPct: 12.5 }],
+    });
+    expect(await source!.discover({ kind: "session", provider: "codex", env: {} })).toEqual([]);
+    state.integration.enabled = false;
+    expect((await source!.discover({ kind: "global" })).map(a => a.label)).toEqual(["work"]);
+    expect(fake.usage.list).toHaveBeenCalledTimes(1);
   });
   it("reports the account's cached snapshot without asking the provider", async () => {
     const { source, fake } = register([snapshot({ accountId: "other", plan: "pro" }), snapshot({ accountId: "work" })]);

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { cliName, type Provider, type UsageSnapshot, type UsageWindow } from "../shared/contracts";
 import type { Registry } from "./store";
 
-// Paseo's Usage view lists every source's accounts side by side. This source adds the managed accounts, from the limits the plugin already collects.
+// Paseo's Usage view lists every source's accounts side by side. Use the limits the plugin already collects.
 const SOURCE_ID = "account-switcher";
 const KEY_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 // A store locator for `fetch`, never a credential.
@@ -13,7 +13,7 @@ const InputSchema = z.object({ accountId: z.string().min(1) });
 /** The part of AccountController this source reads; the controller satisfies it. */
 export interface UsageController {
   ready: Promise<void>;
-  store: { read(): Promise<Pick<Registry, "accounts">> };
+  store: { read(): Promise<Pick<Registry, "accounts" | "integration">> };
   usage: { list(): Promise<UsageSnapshot[]> };
 }
 
@@ -28,17 +28,21 @@ export function usageKey(provider: Provider, identityKey: string): string {
 }
 
 /**
- * Managed accounts for the Usage view's global list. The system account is left to Paseo's built-in source, and so is any managed account signed in as that same login.
+ * Paseo suppresses local account discovery for wrapper commands. While this plugin owns a provider's
+ * launcher, report its system login too; otherwise leave that login to Paseo's built-in source.
  * The session scope is also left to the built-in source: the account profile in an agent's environment (see session-env.ts) already points it at the right login.
  */
-export function discoverAccounts(registry: Pick<Registry, "accounts">, scope: UsageScope): UsageAccount[] {
+export function discoverAccounts(registry: Pick<Registry, "accounts" | "integration">, scope: UsageScope): UsageAccount[] {
   if (scope.kind !== "global") return [];
+  const integrated = (provider: Provider) => registry.integration.enabled && registry.integration.providers.includes(provider);
   const systemIdentity = (provider: Provider) => registry.accounts.find(a => a.source === "system" && a.provider === provider)?.identityKey ?? null;
   const found = new Map<string, UsageAccount>();
-  for (const account of registry.accounts) {
+  // Prefer a saved account's user-chosen name; the system entry is the fallback for the same identity.
+  const accounts = [...registry.accounts.filter(a => a.source === "managed"), ...registry.accounts.filter(a => a.source === "system")];
+  for (const account of accounts) {
     // `loginToken` marks a sign-in still in progress. An `error` status is a failed check, so the last limits stay worth showing.
-    if (account.source !== "managed" || account.authStatus === "needs_auth" || account.loginToken || !account.identityKey) continue;
-    if (account.identityKey === systemIdentity(account.provider)) continue;
+    if (account.authStatus === "needs_auth" || account.loginToken || !account.identityKey) continue;
+    if (!integrated(account.provider) && (account.source === "system" || account.identityKey === systemIdentity(account.provider))) continue;
     const key = usageKey(account.provider, account.identityKey);
     // Two accounts signed in as one login are one account to Paseo, which wants unique keys.
     if (found.has(key)) continue;
