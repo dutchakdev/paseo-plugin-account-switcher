@@ -30,12 +30,16 @@ describe("quota presentation", () => {
 });
 
 describe("manual switch readiness", () => {
-  it("requires observed idle state with no active turn or permission", () => {
+  it("allows idle or failed agents with no active turn or permission", () => {
     expect(idleForSwitch(null)).toBe(false);
     expect(idleForSwitch({ status: "idle", pendingPermissions: [] })).toBe(true);
     expect(idleForSwitch({ status: "idle", activeTurn: { turnId: "turn" }, pendingPermissions: [] })).toBe(false);
     expect(idleForSwitch({ status: "idle", pendingPermissions: [{}] })).toBe(false);
-    for (const status of ["initializing", "running", "error", "closed"]) {
+    expect(idleForSwitch({ status: "error", pendingPermissions: [] })).toBe(true);
+    expect(idleForSwitch({ status: "error", activeTurn: {}, pendingPermissions: [] })).toBe(false);
+    expect(idleForSwitch({ status: "error", pendingPermissions: [{}] })).toBe(false);
+    expect(idleForSwitch({ status: "idle", archivedAt: "2026-12-02", pendingPermissions: [] })).toBe(false);
+    for (const status of ["initializing", "running", "closed"]) {
       expect(idleForSwitch({ status, pendingPermissions: [] })).toBe(false);
     }
   });

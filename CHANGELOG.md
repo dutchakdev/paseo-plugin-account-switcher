@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.4 - 2026-12-02
+
+### Fixed
+
+- Accounts shows Claude sign-in recovery steps when macOS Keychain access is blocked, even when the limits check fails at the same time. A limits check blocked by unverified sign-in now asks you to check sign-in.
+- A temporary failure to read Paseo provider settings no longer turns off account switching or clears pending launch confirmations. The current operation can be retried when the host responds.
+- Enable account switching directly from the chat’s Account window. If the last turn ended in error, apply a new account once the agent has no active turn or pending permissions.
+
 ## 0.11.3 - 2026-12-02
 
 ### Changed

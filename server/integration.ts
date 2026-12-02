@@ -76,11 +76,16 @@ function disableIntegration(state: Registry, error: string): void {
   }
 }
 
+async function readProviderConfig(paseo: PaseoApi) {
+  try { return (await paseo.config.get()).config; }
+  catch { throw new Error("Could not read Paseo provider configuration. Retry once the host is ready."); }
+}
+
 export async function reconcileIntegration(paseo: PaseoApi, store: AccountStore): Promise<void> {
   const registry = await store.read();
+  const config = await readProviderConfig(paseo);
   let ownership: Provider[];
   try {
-    const { config } = await paseo.config.get();
     for (const provider of providers) {
       // A provider without a CLI never launches, so its settings cannot affect the other.
       if (!registry.available[provider]) continue;
@@ -103,15 +108,16 @@ export async function reconcileIntegration(paseo: PaseoApi, store: AccountStore)
 }
 
 async function discoverCommands(paseo: PaseoApi, store: AccountStore) {
-  try { return await discoverRuntime(paseo, store); }
+  const config = await readProviderConfig(paseo);
+  try { return await discoverRuntime(config, store); }
   catch (error) {
     await store.change(state => { disableIntegration(state, "Could not verify provider commands or authentication. Check the integration settings."); });
     throw error;
   }
 }
 
-async function discoverRuntime(paseo: PaseoApi, store: AccountStore) {
-  const { config } = await paseo.config.get(); const registry = await store.read();
+async function discoverRuntime(config: Awaited<ReturnType<typeof readProviderConfig>>, store: AccountStore) {
+  const registry = await store.read();
   // The shared bundle counts as a launcher too: `node bin/launcher.js codex` saved as the original command would recurse.
   const wrappers = [...providers.map(provider => launcherPath(store.root, provider)), launcherScriptPath(store.root)];
   const commands = { ...registry.commands }, originals = { ...registry.originalCommands }, sourceHomes = { ...registry.sourceHomes };
