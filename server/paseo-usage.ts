@@ -94,7 +94,7 @@ function withUniqueIds(windows: PaseoWindow[]): PaseoWindow[] {
 
 export function usageReport(snapshot: UsageSnapshot | undefined): UsageReport {
   if (snapshot?.status === "needs_auth") return { status: "error", error: "Needs sign-in in Account Switcher." };
-  if (!snapshot || snapshot.status === "unavailable") return { status: "error", error: "No usage data from the provider yet." };
+  if (!snapshot || snapshot.status === "unavailable") return { status: "error", error: snapshot?.error ?? "No usage data from the provider yet." };
   // A stale snapshot keeps the last good reading; the plugin's own view marks it, Paseo's has no place for that.
   // A window with neither a percentage nor a detail is a limit the provider names without data (Claude lists several);
   // Paseo's own sources leave those out, and a row of empty meters would only be noise.

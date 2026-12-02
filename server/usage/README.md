@@ -27,7 +27,7 @@ are supplied by the profile owner because its usage response has no account ID.
 
 - Call `start()` once. Polling begins immediately, then runs every five minutes.
 - `list({ visible: true })` extends a 90-second visible lease; during that lease
-  polling runs every 60 seconds. Listing returns available cached data immediately.
+  Codex polling runs every 60 seconds. Listing returns available cached data immediately.
 - `refresh(accountId?)` requests one or all accounts. Provider backoff also applies
   to manual refresh and is checked before expensive verification. There are at
   most two account workflows in flight and one per account; each slot includes
@@ -38,8 +38,11 @@ are supplied by the profile owner because its usage response has no account ID.
   preserve the last successful snapshot as `stale`. Missing authentication clears
   old data. A passed reset timestamp never invents a new quota value.
   A reported reset triggers one new read (within five seconds), respecting backoff.
-- HTTP 429 respects `Retry-After`; otherwise repeated errors back off from one
-  minute to at most 30 minutes. HTTP 401 needs authentication; 403 is unavailable.
+- Claude shares a minimum five-minute request interval across scheduled, manual,
+  and internal reads. HTTP 429 is reported explicitly and honors the longer of
+  `Retry-After` or an exponential delay from five to 30 minutes. Other errors
+  back off from one minute to at most 30 minutes, subject to Claude’s minimum
+  request interval. HTTP 401 needs authentication; 403 is unavailable.
 - Credential rotation preserves last-success data and retry deadlines only when
   both credential versions are proven to belong to the same identity. A native
   successful response survives such rotation when its identity is bound to the
@@ -50,8 +53,8 @@ are supplied by the profile owner because its usage response has no account ID.
   environment variables, raw commands and provider error bodies are never cached.
   After controller restart, the cache remains hidden and staged until targeted
   identity verification can match it. An offline quota request can then retain
-  the verified cached data as stale. Retry deadlines are in memory, not persisted
-  across server restarts.
+  the verified cached data as stale. Active Claude request deadlines also survive
+  restarts. During the wait, a cold cache can verify identity without calling the usage endpoint.
   When profile identity cannot be verified (for example, a system Codex Keychain
   login without a profile `auth.json`), only fresh responses are shown: no saved
   quota is restored or retained after a failure for that unknown identity.

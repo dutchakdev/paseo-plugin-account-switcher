@@ -1,10 +1,16 @@
 # Changelog
 
-## 0.11.5 - 2026-12-02
+## 0.11.6 - 2026-12-02
 
 ### Fixed
 
 - Turning account switching back on releases old account reservations for stopped chats and keeps the account of any chat whose CLI is still running. A lost Paseo response no longer rolls back an account that the launcher may already be using.
+
+## 0.11.5 - 2026-12-02
+
+### Fixed
+
+- Claude usage reads share a five-minute minimum interval across polling, Refresh, and chat activity. HTTP 429 shows a separate retry countdown and respects the provider’s retry window, including after a restart.
 
 ## 0.11.4 - 2026-12-02
 

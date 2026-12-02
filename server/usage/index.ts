@@ -22,6 +22,7 @@ export class UsageError extends Error {
     super(code === "keychain_unavailable" ? "Cannot access macOS Keychain. Unlock it and allow Claude Code to read its credentials, then check sign-in again."
       : code === "credential_read_failed" ? "Cannot read saved credentials. Check profile permissions and, on macOS, unlock Keychain and allow Claude Code access."
       : code === "identity_unverified" || code === "response_identity_unverified" ? "Limits require a verified sign-in. Check sign-in in Accounts."
+      : code === "rate_limited" ? "Claude is limiting requests for usage data (HTTP 429)."
       : status === "needs_auth" ? "Sign in again to retrieve limits." : "The limits service is temporarily unavailable.");
   }
 }
@@ -42,6 +43,7 @@ export function createUsageService(options: UsageOptions) {
   const entries = new Map<string, Entry>();
   const flights = new Map<string, Flight>();
   const invalidated = new Set<string>();
+  const claudeRetryAt = new Map<string, number>();
   const cached = new Map<string, {fingerprint: string; accountFingerprint?: string; snapshot: UsageSnapshot}>();
   const now = options.now ?? Date.now;
   const fetchUsage = options.fetchUsage ?? fetchProvider;
@@ -57,7 +59,11 @@ export function createUsageService(options: UsageOptions) {
     try {
       const raw = await readFile(options.cachePath,"utf8");
       if (raw.length > 4 * 1024 * 1024) return;
-      const rows = object(JSON.parse(raw))?.entries;
+      const data = object(JSON.parse(raw));
+      for (const [id, deadline] of Object.entries(object(data?.claudeRetryAt) ?? {})) {
+        if (typeof deadline === "number" && deadline > now() && Number.isFinite(new Date(deadline).getTime())) claudeRetryAt.set(id, deadline);
+      }
+      const rows = data?.entries;
       if (!Array.isArray(rows)) return;
       for (const value of rows) {
         const row = object(value);
@@ -74,7 +80,8 @@ export function createUsageService(options: UsageOptions) {
       const temporary = `${path}.${randomUUID()}.tmp`;
       try {
         await mkdir(dirname(path),{recursive:true,mode:0o700});
-        await writeFile(temporary,JSON.stringify({version:1,entries:rows}),{mode:0o600,flag:"wx"});
+        for (const [id, deadline] of claudeRetryAt) if (deadline <= now()) claudeRetryAt.delete(id);
+        await writeFile(temporary,JSON.stringify({version:1,entries:rows,claudeRetryAt:Object.fromEntries(claudeRetryAt)}),{mode:0o600,flag:"wx"});
         await rename(temporary,path);
       } finally { await rm(temporary,{force:true}).catch(()=>{}); }
     }).catch(()=>{});
@@ -139,16 +146,20 @@ export function createUsageService(options: UsageOptions) {
       }
       return;
     }
+    const claude = account.provider === "claude";
+    const coolingDown = () => claude && now() < (claudeRetryAt.get(account.id) ?? 0);
+    // A cold cache still needs one identity check before its saved reading can be shown.
+    if (coolingDown() && !(entry.attemptedAt === null && cached.has(account.id))) return;
     const controller = new AbortController();
     const promise = (async () => {
       await acquire();
+      let requested = false;
       try {
         // A request that waited for its turn asks again: the setting may have been turned off since its round began.
         if (closed || entries.get(account.id) !== entry || !await checksEnabled()) return;
         entry.attemptedAt = now();
         let result: CollectedUsage | undefined;
         let failure: UsageError | undefined;
-        let requested=false;
         try {
           const verified=(await sync({verifyAccountId:account.id})).find(value=>value.id===account.id);
           if(!verified||closed||controller.signal.aborted)return;
@@ -157,11 +168,21 @@ export function createUsageService(options: UsageOptions) {
           const flight=flights.get(account.id);if(flight)flight.entry=entry;
           entry.attemptedAt=now();
           account=verified;
+          if (coolingDown()) return;
           if(account.requireIdentityVerification&&!identityProven(account))throw new UsageError(account.credentialVersion==="absent"?"needs_auth":"unavailable",account.credentialVersion==="unavailable"?"credential_read_failed":"identity_unverified");
           requested=true;
+          if (claude) claudeRetryAt.set(account.id, now() + BACKGROUND);
           result = await fetchUsage(account,controller.signal);
           if (account.identityKey && result.identityKey && account.identityKey !== result.identityKey) throw new UsageError("needs_auth","identity_changed");
-        } catch (error) {failure=error instanceof UsageError?error:new UsageError("unavailable","request_failed");}
+        } catch (error) {
+          failure=error instanceof UsageError?error:new UsageError("unavailable","request_failed");
+          if (claude && requested && failure.code === "rate_limited") {
+            const providerDeadline = now() + (failure.retryAfterMs ?? 0);
+            const fallback = Math.min(MAX_BACKOFF, BACKGROUND * 2 ** Math.min(entry?.attempts ?? 0, 3));
+            const deadline = Number.isFinite(new Date(providerDeadline).getTime()) ? providerDeadline : 0;
+            claudeRetryAt.set(account.id, Math.max(deadline, now() + fallback));
+          }
+        }
         let current:QuotaAccount[]|undefined;
         try {current=await sync(requested?{verifyAccountId:account.id}:undefined);}
         catch {failure??=new UsageError("unavailable","account_discovery_failed");}
@@ -176,19 +197,31 @@ export function createUsageService(options: UsageOptions) {
         } else {
           const error=failure??new UsageError("unavailable","request_failed");
           entry.attempts++;
-          const backoff = error.retryAfterMs !== undefined && Number.isFinite(error.retryAfterMs) ? Math.max(0,error.retryAfterMs) : Math.min(MAX_BACKOFF,60000*2**Math.min(entry.attempts-1,5));
-          entry.retryAt=now()+backoff;
+          const retryDeadline = now() + Math.max(0, error.retryAfterMs ?? NaN);
+          const fallback = now() + Math.min(MAX_BACKOFF,60000*2**Math.min(entry.attempts-1,5));
+          entry.retryAt = Math.max(claude ? (claudeRetryAt.get(account.id) ?? 0) : 0,
+            Number.isFinite(new Date(retryDeadline).getTime()) ? retryDeadline : fallback);
           if (error.status==="needs_auth") entry.success=undefined;
           const previous=entry.success;
           entry.snapshot={accountId:account.id,provider:account.provider,status:error.status==="needs_auth"?"needs_auth":previous?"stale":"unavailable",plan:previous?.plan??null,windows:previous?.windows??[],models:previous?.models??null,usageAllowed:previous?.usageAllowed??null,fetchedAt:previous?.fetchedAt??null,checkedAt,nextRetryAt:new Date(entry.retryAt).toISOString(),error:error.message};
         }
-        await persist();
-      } finally { release(); }
+        if (!claude || !requested) await persist();
+      } finally {
+        if (claude && requested) await persist();
+        release();
+      }
     })();
     flights.set(account.id,{entry,promise,controller});
     try {await promise;} finally {if(flights.get(account.id)?.promise===promise)flights.delete(account.id);}
   }
-  const snapshots = (accounts: QuotaAccount[]) => accounts.map(a=>structuredClone(entries.get(a.id)?.snapshot??empty(a)));
+  const snapshots = (accounts: QuotaAccount[]) => accounts.map(account => {
+    const snapshot = structuredClone(entries.get(account.id)?.snapshot ?? empty(account));
+    const deadline = account.provider === "claude" ? claudeRetryAt.get(account.id) : undefined;
+    if (deadline !== undefined && deadline > now() && deadline > (snapshot.nextRetryAt ? Date.parse(snapshot.nextRetryAt) : 0)) {
+      snapshot.nextRetryAt = new Date(deadline).toISOString();
+    }
+    return snapshot;
+  });
   async function refresh(accountId?: string): Promise<UsageSnapshot[]> {
     const accounts=await sync();
     if(await checksEnabled())await Promise.all(accounts.filter(account=>!accountId||account.id===accountId).map(refreshOne));
@@ -200,7 +233,8 @@ export function createUsageService(options: UsageOptions) {
     const cadence=now()<visibleUntil?VISIBLE:BACKGROUND;
     await Promise.all(accounts.filter(account=>{
       const entry=entries.get(account.id)!;
-      if(entry.attemptedAt===null||now()-entry.attemptedAt>=cadence)return true;
+      const interval = account.provider === "claude" ? BACKGROUND : cadence;
+      if(entry.attemptedAt===null||now()-entry.attemptedAt>=interval)return true;
       return entry.snapshot.windows.some(window=>{
         const reset=window.resetsAt?Date.parse(window.resetsAt):NaN;
         return Number.isFinite(reset)&&reset<=now()&&reset>entry.attemptedAt!;

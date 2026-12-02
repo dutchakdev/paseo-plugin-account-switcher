@@ -87,6 +87,8 @@ If Claude shows **sign-in unavailable** after a Mac restarts, open **Keychain Ac
 
 If the chat’s **Account** window shows that switching is off, select **Enable switching** there. You can choose an account during a response and apply it after the turn finishes. You can also apply it after a turn ends in error, once any permission requests have cleared.
 
+Claude limit checks run at most once every five minutes per profile. **Refresh** shows when another check is available. If Claude returns HTTP 429 for usage data, the plugin keeps the last verified reading and waits for the provider’s retry window. This delay is separate from the plan’s usage limit.
+
 ### Manage accounts
 
 Open **Manage** for sign-in, limits, default, and rename actions. Each added account has a visible **Remove** button. Its confirmation explains any blockers and offers **Clear default** when needed. The host’s **Current CLI** entries explain why they cannot be removed. Account rows show identity, default status, and counts of current and pending agents.
