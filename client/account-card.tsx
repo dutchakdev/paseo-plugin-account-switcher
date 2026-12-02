@@ -30,8 +30,8 @@ export function AccountCard({ account, state, snapshot, checksOff, now, theme, l
   const [notice, setNotice] = useState<ReturnType<typeof signInFeedback> | null>(null);
   useEffect(() => setNotice(null), [account.authStatus]);
   const isDefault = state.defaults[account.provider] === account.id;
-  const inUse = state.bindings.filter(binding => binding.currentAccountId === account.id).length;
-  const pending = state.bindings.filter(binding => binding.pendingAccountId === account.id).length;
+  const inUse = state.bindings.filter(binding => !binding.archived && binding.currentAccountId === account.id).length;
+  const pending = state.bindings.filter(binding => !binding.archived && binding.pendingAccountId === account.id).length;
   const managed = account.source === "managed";
   const loginSession = account.login;
   const status = accountStatus(account, snapshot);

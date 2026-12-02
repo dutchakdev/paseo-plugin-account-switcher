@@ -28,8 +28,13 @@ describe("removal confirmation", () => {
     const blockers = accountRemovalBlockers({ ...account, login: { sessionId: "login", mode: "browser" } }, busy);
     expect(blockers).toHaveLength(3);
     expect(blockers.join(" ")).toContain("default");
-    expect(blockers.join(" ")).toContain("Archived agents");
+    expect(blockers.join(" ")).toContain("Switch agents");
     expect(accountRemovalBlockers(account, { ...state, bindings: [{ currentAccountId: "other", pendingAccountId: account.id }] } as AccountState)).toHaveLength(1);
+  });
+  it("does not count archived agents against removal", () => {
+    const archived = { ...state, bindings: [{ currentAccountId: account.id, pendingAccountId: null, archived: true }, { currentAccountId: "other", pendingAccountId: account.id, archived: true }] } as AccountState;
+    expect(accountRemovalBlockers(account, archived)).toEqual([]);
+    expect(accountRemovalBlockers(account, { ...archived, bindings: [...archived.bindings, { currentAccountId: account.id, pendingAccountId: null }] } as AccountState)).toHaveLength(1);
   });
   it("keeps the host CLI account outside plugin-owned deletion", () => {
     expect(accountRemovalBlockers({ ...account, source: "system" }, state).join(" ")).toContain("cannot be removed here");

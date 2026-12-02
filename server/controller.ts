@@ -35,9 +35,9 @@ const CREATION_WAIT=600000;
 const STARTED=["idle","running"],STARTED_FOR_FAILOVER=[...STARTED,"error"];
 // An agent in these states may be using its account's profile right now.
 const ACTIVE=["running","initializing"];
-/** Whether a binding names a plugin-managed account, current, launching or selected; the system account needs no release. */
-function holdsManagedAccount(binding:StoredBinding):boolean{
- return [binding.currentAccountId,binding.launchAccountId,binding.pendingAccountId].some(id=>id!==null&&id!==`system-${binding.provider}`);
+/** Whether a binding holds account `id`, current, launching or selected: what account removal checks. */
+function references(binding:StoredBinding,id:string):boolean{
+ return binding.currentAccountId===id||binding.launchAccountId===id||binding.pendingAccountId===id;
 }
 export class AccountController {
  readonly store:AccountStore;
@@ -74,11 +74,13 @@ export class AccountController {
  }
  async snapshot(paseo:PaseoApi){
   await this.ensureRuntime(paseo);
-  await this.reconcileDeletedAgents(paseo);
+  const archived=await this.reconcileDeletedAgents(paseo);
   await this.reconcileLogins();
   const state=await this.store.read();
   for(const binding of state.bindings)await this.confirmLaunch(paseo,state,binding,STARTED);
-  return this.store.snapshot();
+  // The client does not count archived agents against sign-in or removal: those release the account themselves.
+  const snapshot=await this.store.snapshot();
+  return{...snapshot,bindings:snapshot.bindings.map(b=>archived.has(b.agentId)?{...b,archived:true}:b)};
  }
  /** Confirms that an agent runs on the account it was launched on: the launcher's receipt names that account and launch,
   * and the agent's status is one of `started`. True once the binding records it as the agent's account. */
@@ -107,40 +109,47 @@ export class AccountController {
   await this.ready;
   await this.store.change(r=>{const binding=r.bindings.find(b=>b.agentId===agentId);if(binding)binding.registrationObserved=true;});
  }
- private async reconcileDeletedAgents(paseo:PaseoApi){
+ /** Drops the bindings of agents Paseo no longer has. With `releaseFor`, also releases that account from archived agents
+  * that cannot be using it. Returns the IDs of the bound agents Paseo lists as archived; none when its listing is incomplete. */
+ private async reconcileDeletedAgents(paseo:PaseoApi,releaseFor?:string):Promise<Set<string>>{
+  const archived=new Set<string>();
   const before=await this.store.read();
-  if(!before.bindings.length)return;
+  if(!before.bindings.length)return archived;
   const captured=new Map(before.bindings.map(binding=>[binding.agentId,JSON.stringify(binding)]));
-  const existing=new Set<string>(),archived=new Set<string>(),cursors=new Set<string>();
+  const existing=new Set<string>(),listedArchived=new Set<string>(),cursors=new Set<string>();
   let cursor:string|undefined,complete=false;
   try{
    for(let page=0;page<1000;page++){
     const result=await paseo.agents.list({filter:{includeArchived:true},page:{limit:200,...(cursor?{cursor}:{})}});
-    if(!Array.isArray(result.entries)||typeof result.pageInfo?.hasMore!=="boolean")return;
-    for(const entry of result.entries){const id=entry.agent?.id;if(typeof id!=="string"||!id||existing.has(id))return;existing.add(id);if(entry.agent.archivedAt)archived.add(id);}
-    if(!result.pageInfo.hasMore){if(result.pageInfo.nextCursor!==null)return;complete=true;break;}
-    const next=result.pageInfo.nextCursor;if(typeof next!=="string"||!next||cursors.has(next))return;cursors.add(next);cursor=next;
+    if(!Array.isArray(result.entries)||typeof result.pageInfo?.hasMore!=="boolean")return archived;
+    for(const entry of result.entries){const id=entry.agent?.id;if(typeof id!=="string"||!id||existing.has(id))return archived;existing.add(id);if(entry.agent.archivedAt)listedArchived.add(id);}
+    if(!result.pageInfo.hasMore){if(result.pageInfo.nextCursor!==null)return archived;complete=true;break;}
+    const next=result.pageInfo.nextCursor;if(typeof next!=="string"||!next||cursors.has(next))return archived;cursors.add(next);cursor=next;
    }
-  }catch{return;}
-  if(!complete)return;
+  }catch{return archived;}
+  if(!complete)return archived;
+  for(const binding of before.bindings)if(listedArchived.has(binding.agentId))archived.add(binding.agentId);
+  // An archived agent's binding would otherwise hold its account's sign-in and removal forever. Only signing in again or
+  // removing that account releases it, so an archived chat keeps its account until then; unarchived after a release, it
+  // starts on the system CLI, whose transcripts its profile shares, and can be switched again from the composer.
+  const candidates=releaseFor?before.bindings.filter(b=>archived.has(b.agentId)&&references(b,releaseFor)&&!this.applying.has(b.agentId)&&b.status!=="switching"):[];
+  const released=new Set<string>();
+  await Promise.all(candidates.map(async binding=>{
+   const live=await paseo.agents.ref(binding.agentId).refresh().catch(()=>undefined);
+   if(live?.agent.archivedAt&&!ACTIVE.includes(live.agent.status))released.add(binding.agentId);
+  }));
   // The list leaves agents out, those in background workspaces among them, so only Paseo's answer for the agent itself proves it is gone.
-  const now=Date.now(),gone=new Set<string>(),released=new Set<string>();
+  const now=Date.now(),gone=new Set<string>();
   for(const binding of before.bindings){
-   if(this.applying.has(binding.agentId)||binding.status==="switching")continue;
-   // An archived agent keeps its binding forever, and with it a lock on its account's sign-in and removal. Its managed
-   // account is released once Paseo confirms the agent is archived and not running: unarchived, it starts on the system
-   // CLI, whose transcripts its profile shares, and can be switched again from the composer.
-   if(archived.has(binding.agentId)&&holdsManagedAccount(binding)){
-    const live=await paseo.agents.ref(binding.agentId).refresh().catch(()=>undefined);
-    if(live?.agent.archivedAt&&!ACTIVE.includes(live.agent.status))released.add(binding.agentId);
-    continue;
-   }
-   if(existing.has(binding.agentId))continue;
+   if(existing.has(binding.agentId)||this.applying.has(binding.agentId)||binding.status==="switching")continue;
    if(!binding.registrationObserved&&binding.currentAccountId===null&&!await this.creationOver(binding,now))continue;
    const known=await paseo.agents.ref(binding.agentId).refresh().then(found=>!!found,()=>undefined);
    if(known)existing.add(binding.agentId);else if(known===false)gone.add(binding.agentId);
   }
-  await this.store.change(r=>{
+  await this.store.change(async r=>{
+   // Paseo can report an archived agent idle while its CLI still runs on the profile. Checked last, so an unarchive
+   // that started the CLI meanwhile keeps the account.
+   for(const id of released)if(await this.launchMayRun(id))released.delete(id);
    r.bindings=r.bindings.filter(binding=>{
     const unchanged=captured.get(binding.agentId)===JSON.stringify(binding)&&!this.applying.has(binding.agentId)&&binding.status!=="switching";
     if(released.has(binding.agentId)&&unchanged)return false;
@@ -153,16 +162,26 @@ export class AccountController {
     return true;
    });
   });
+  return archived;
  }
- /** Whether a new agent's creation can no longer use its profile: the wait is over and no CLI of its launch still runs.
-  * A profile that may be in use is not released, so anything unclear about the receipt keeps the binding. */
+ /** Releases account `id` from archived agents for its sign-in or removal, and names the cause when one still holds it. */
+ private async releaseArchived(paseo:PaseoApi,id:string){
+  const archived=await this.reconcileDeletedAgents(paseo,id);
+  if((await this.store.read()).bindings.some(b=>archived.has(b.agentId)&&references(b,id)))throw new Error("An archived agent still uses this account. Try again once it has stopped, or unarchive it and switch it to another account.");
+ }
+ /** Whether a new agent's creation can no longer use its profile: the wait is over and no CLI of its launch still runs. */
  private async creationOver(binding:StoredBinding,now:number):Promise<boolean>{
   if(!binding.boundAt||now-Date.parse(binding.boundAt)<CREATION_WAIT)return false;
+  return !await this.launchMayRun(binding.agentId);
+ }
+ /** Whether a CLI the launcher started for the agent may still run. A profile that may be in use is not released, so
+  * anything unclear about the receipt counts as running; no receipt means the launcher never started one. */
+ private async launchMayRun(agentId:string):Promise<boolean>{
   let pid:unknown,at:unknown;
-  try{({pid,at}=JSON.parse(await readFile(join(this.store.root,"receipts",encodeURIComponent(binding.agentId)+".json"),"utf8")));}
-  catch(error){return (error as NodeJS.ErrnoException).code==="ENOENT";}
-  if(typeof pid!=="number"||!Number.isInteger(pid)||pid<=0)return false;
-  return !await receiptProcessRuns(pid,at);
+  try{({pid,at}=JSON.parse(await readFile(join(this.store.root,"receipts",encodeURIComponent(agentId)+".json"),"utf8")));}
+  catch(error){return (error as NodeJS.ErrnoException).code!=="ENOENT";}
+  if(typeof pid!=="number"||!Number.isInteger(pid)||pid<=0)return true;
+  return await receiptProcessRuns(pid,at);
  }
  async setDefault(provider:Provider,id:string|null){
   await this.ready;
@@ -240,7 +259,7 @@ export class AccountController {
  }
  async login(paseo:PaseoApi,id:string,workspaceId?:string,mode?:"device"|"browser") {
   await this.ready;
-  await this.reconcileDeletedAgents(paseo);
+  await this.releaseArchived(paseo,id);
   if(this.startingLogins.has(id))throw new Error("Sign-in is already being prepared.");
   const token=randomUUID();
   await this.store.change(state=>{const account=accountFrom(state,id);if(account.source!=="managed")throw new Error("Add a separate account for isolated sign-in.");if(account.loginToken)throw new Error("Sign-in is already open. Continue in the Paseo terminal.");if(state.bindings.some(b=>b.currentAccountId===id||b.launchAccountId===id||b.currentAccountId===null&&b.pendingAccountId===id))throw new Error("Switch agents away from this account before signing in again.");account.loginToken=token;account.login=null;});
@@ -259,7 +278,7 @@ export class AccountController {
  async startLogin(paseo:PaseoApi,id:string,mode:"device"|"browser"="device"):Promise<LoginSession>{
   await this.ready;
   if(this.disposed)throw new Error("Account sign-in is shutting down. Try again shortly.");
-  await this.reconcileDeletedAgents(paseo);
+  await this.releaseArchived(paseo,id);
   if(this.startingLogins.has(id))throw new Error("Sign-in is already being prepared.");
   this.startingLogins.add(id);
   const token=randomUUID();
@@ -346,7 +365,7 @@ export class AccountController {
  }
  async remove(id:string,paseo?:PaseoApi) {
   await this.ready;
-  if(paseo)await this.reconcileDeletedAgents(paseo);
+  if(paseo)await this.releaseArchived(paseo,id);
   const account=accountFrom(await this.store.read(),id);
   await this.store.remove(id,async(account,state)=>{
    if(account.loginToken)throw new Error("Finish signing in in the terminal first.");

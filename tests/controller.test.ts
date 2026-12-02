@@ -465,60 +465,101 @@ describe("deleted agent reconciliation", () => {
   });
 
   describe("an account bound only to archived agents", () => {
-    const agentState = (archivedAt: string | null, status = "closed") => ({ agent: { provider: "codex", status, activeTurn: null, pendingPermissions: [], archivedAt } });
-    const host = (ids: string[], refresh: () => Promise<unknown> = async () => agentState("2026-09-16T00:00:00Z")) =>
-      ({ agents: { ref: () => ({ refresh }), list: async () => completeAgentPage(ids) } }) as unknown as PaseoApi;
+    const archivedAt = "2026-09-16T00:00:00Z";
+    const agentState = (archived: string | null, status = "closed") => ({ agent: { provider: "codex", status, activeTurn: null, pendingPermissions: [], archivedAt: archived } });
+    const host = (ids: string[], refresh: () => Promise<unknown> = async () => agentState(archivedAt)) => {
+      const calls = vi.fn(refresh);
+      return { calls, api: { agents: { ref: () => ({ refresh: calls }), list: async () => completeAgentPage(ids) } } as unknown as PaseoApi };
+    };
+    const archivedIds = ["archived-1", "archived-2", "archived-other", "archived-system"];
     async function boundToArchived() {
       const { controller, account } = await fixture();
-      for (const agentId of ["archived-1", "archived-2"]) {
-        await controller.store.prepare(agentId, "codex", account.id);
-        await controller.store.change(r => { const b = r.bindings.find(b => b.agentId === agentId)!; b.currentAccountId = account.id; b.launchAccountId = account.id; b.pendingAccountId = null; });
+      const other = await controller.store.add("codex", "Other");
+      for (const [agentId, accountId] of [["archived-1", account.id], ["archived-2", account.id], ["archived-other", other.id]]) {
+        await controller.store.prepare(agentId, "codex", accountId);
+        await controller.store.change(r => { const b = r.bindings.find(b => b.agentId === agentId)!; b.currentAccountId = accountId; b.launchAccountId = accountId; b.pendingAccountId = null; });
       }
-      await controller.store.prepare("archived-system", "codex", "system-codex");
+      // Only a selection, the way a pending switch holds an account.
+      await controller.store.prepare("archived-system", "codex", account.id);
       return { controller, account };
     }
+    async function receipt(controller: AccountController, agentId: string, pid: number) {
+      await mkdir(join(controller.store.root, "receipts"), { recursive: true });
+      await writeFile(join(controller.store.root, "receipts", `${agentId}.json`), JSON.stringify({ accountId: "any", launchToken: null, pid, at: new Date().toISOString() }));
+    }
+    const ids = async (controller: AccountController) => (await controller.store.read()).bindings.map(b => b.agentId);
 
-    it.each(["login", "startLogin", "remove"] as const)("releases the account for %s and drops the stale bindings", async action => {
+    it("keeps the bindings while the Accounts list polls, marking the agents archived", async () => {
+      const { controller } = await boundToArchived();
+      const { api, calls } = host(archivedIds);
+      const snapshot = await controller.snapshot(api);
+      expect(snapshot.bindings.map(b => [b.agentId, b.archived])).toEqual(archivedIds.map(id => [id, true]));
+      expect(await ids(controller)).toEqual(archivedIds);
+      expect(calls).not.toHaveBeenCalled();
+    });
+
+    it.each(["login", "startLogin", "remove"] as const)("releases only that account for %s", async action => {
       const { controller, account } = await boundToArchived();
-      const archivedHost = host(["archived-1", "archived-2", "archived-system"]);
-      if (action === "login") await expect(controller.login(archivedHost, account.id)).resolves.toMatchObject({ terminalId: "login-terminal" });
+      const { api } = host(archivedIds, async () => agentState(archivedAt, "idle"));
+      // The launcher's CLI for one of them has exited; the others never had one started by the launcher.
+      await receipt(controller, "archived-1", spawnSync(process.execPath, ["-e", ""]).pid!);
+      if (action === "login") await expect(controller.login(api, account.id)).resolves.toMatchObject({ terminalId: "login-terminal" });
       else if (action === "startLogin") {
         const start = vi.spyOn((controller as unknown as { logins: { start: (...args: unknown[]) => Promise<unknown> } }).logins, "start")
           .mockImplementation(async (...args) => { await (args.at(-1) as () => Promise<void>)(); return { status: "pending" }; });
-        await expect(controller.startLogin(archivedHost, account.id)).resolves.toMatchObject({ status: "pending" });
+        await expect(controller.startLogin(api, account.id)).resolves.toMatchObject({ status: "pending" });
         expect(start).toHaveBeenCalledOnce();
       } else {
-        await controller.remove(account.id, archivedHost);
+        await controller.remove(account.id, api);
         expect((await controller.store.read()).accounts.some(a => a.id === account.id)).toBe(false);
       }
-      // The system account needs no release; an unarchived agent then starts on it rather than on changed credentials.
-      expect((await controller.store.read()).bindings.map(b => b.agentId)).toEqual(["archived-system"]);
+      // Unarchived, the released agents start on the system CLI rather than on credentials changed under them.
+      expect(await ids(controller)).toEqual(["archived-other"]);
     });
 
-    it("still refuses while the agent turns out to be live or Paseo cannot confirm it", async () => {
+    it.each([
+      ["its CLI still runs", async (controller: AccountController) => { await receipt(controller, "archived-1", process.pid); }, async () => agentState(archivedAt, "idle")],
+      ["its receipt is unreadable", async (controller: AccountController) => { await receipt(controller, "archived-1", -1); }, async () => agentState(archivedAt)],
+      ["it is still running", async () => {}, async () => agentState(archivedAt, "running")],
+      ["it is still initializing", async () => {}, async () => agentState(archivedAt, "initializing")],
+      ["Paseo now reports it unarchived", async () => {}, async () => agentState(null, "idle")],
+      ["Paseo does not answer", async () => {}, async () => null],
+      ["the refresh fails", async () => {}, async () => { throw new Error("offline"); }],
+    ])("refuses and names the cause while %s", async (_case, setup, refresh) => {
       const { controller, account } = await boundToArchived();
-      for (const refresh of [async () => agentState(null, "idle"), async () => agentState("2026-09-16T00:00:00Z", "running"), async () => { throw new Error("offline"); }]) {
-        await expect(controller.login(host(["archived-1", "archived-2"], refresh), account.id)).rejects.toThrow(/Switch agents away/);
-        await expect(controller.remove(account.id, host(["archived-1", "archived-2"], refresh))).rejects.toThrow(/used by an agent/);
-      }
-      expect((await controller.store.read()).bindings).toHaveLength(3);
+      await setup(controller);
+      const { api } = host(archivedIds, refresh);
+      await expect(controller.login(api, account.id)).rejects.toThrow(/archived agent still uses this account/);
+      await expect(controller.remove(account.id, api)).rejects.toThrow(/archived agent still uses this account/);
+      expect(await ids(controller)).toContain("archived-1");
     });
 
-    it("keeps a live agent's binding blocking sign-in and removal", async () => {
+    it("keeps a binding that is applying, switching or changed meanwhile", async () => {
+      const { controller, account } = await boundToArchived();
+      const { api } = host(archivedIds);
+      const applying = (controller as unknown as { applying: Set<string> }).applying;
+      applying.add("archived-1");
+      await controller.store.change(r => { r.bindings.find(b => b.agentId === "archived-2")!.status = "switching"; });
+      await expect(controller.remove(account.id, api)).rejects.toThrow(/archived agent still uses this account/);
+      expect(await ids(controller)).toEqual(["archived-1", "archived-2", "archived-other"]);
+      applying.delete("archived-1");
+      const changing = { agents: { ...api.agents, ref: () => ({ refresh: async () => {
+        await controller.store.change(r => { r.bindings.find(b => b.agentId === "archived-1")!.error = "changed"; });
+        return agentState(archivedAt);
+      } }) } } as unknown as PaseoApi;
+      await expect(controller.remove(account.id, changing)).rejects.toThrow(/archived agent still uses this account/);
+      expect(await ids(controller)).toEqual(["archived-1", "archived-2", "archived-other"]);
+    });
+
+    it("keeps a live agent's binding blocking sign-in and removal without asking Paseo about it", async () => {
       const { controller, account } = await fixture();
       await controller.store.prepare("live-agent", "codex", account.id);
       await controller.store.change(r => { r.bindings[0].currentAccountId = account.id; r.bindings[0].pendingAccountId = null; });
-      const live = host(["live-agent"], async () => agentState(null, "idle"));
-      await expect(controller.login(live, account.id)).rejects.toThrow(/Switch agents away/);
-      await expect(controller.remove(account.id, live)).rejects.toThrow(/used by an agent/);
-      expect((await controller.store.read()).bindings.map(b => b.agentId)).toEqual(["live-agent"]);
-    });
-
-    it("keeps an archived binding whose switch is still in progress", async () => {
-      const { controller, account } = await boundToArchived();
-      await controller.store.change(r => { r.bindings[0].status = "switching"; });
-      await expect(controller.remove(account.id, host(["archived-1", "archived-2"]))).rejects.toThrow(/used by an agent/);
-      expect((await controller.store.read()).bindings.map(b => b.agentId)).toEqual(["archived-1", "archived-system"]);
+      const { api, calls } = host(["live-agent"]);
+      await expect(controller.login(api, account.id)).rejects.toThrow(/Switch agents away/);
+      await expect(controller.remove(account.id, api)).rejects.toThrow(/used by an agent/);
+      expect(calls).not.toHaveBeenCalled();
+      expect(await ids(controller)).toEqual(["live-agent"]);
     });
   });
 
