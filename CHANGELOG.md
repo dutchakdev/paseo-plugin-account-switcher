@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.7 - 2026-12-07
+
+### Fixed
+
+- The Accounts screen compiles with the Paseo 0.20 SDK and keeps support for older clients.
+
 ## 0.11.6 - 2026-12-02
 
 ### Fixed

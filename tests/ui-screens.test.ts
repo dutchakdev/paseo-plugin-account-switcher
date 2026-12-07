@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { PluginClientContext, PluginScreenProps, PluginSidebarItemContribution, PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import type { PluginClientContext, PluginSidebarItemContribution, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { openAccounts, registerAccountsScreen } from "../client/screens";
 
 // The package's own client/ui is an empty module: the app supplies SidebarRow.
@@ -68,7 +68,7 @@ describe("registerAccountsScreen", () => {
 
   it("hands the legacy surface the screen's empty params", () => {
     const app = olderApp(clientSpies()), Screen = vi.fn(() => null);
-    registerAccountsScreen(asClient(app), Screen as unknown as (props: PluginScreenProps) => null);
+    registerAccountsScreen(asClient(app), Screen);
     const Surface = app.addSurface.mock.calls[0][1] as (props: object) => { type: unknown; props: object };
     const element = Surface({ layout: { compact: true } });
     expect(element.type).toBe(Screen);
