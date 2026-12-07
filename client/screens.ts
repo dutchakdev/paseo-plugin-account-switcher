@@ -1,6 +1,6 @@
 import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import { createElement, type ComponentType } from "react";
+import { createElement, type FunctionComponent } from "react";
 
 const SCREEN_ID = "accounts";
 const TITLE = "Accounts";
@@ -12,7 +12,9 @@ function AccountsSidebarRow({ currentScreen, openScreen }: PluginSidebarItemProp
 
 // The screen API replaced surfaces in Paseo 0.11; the old names are deprecated. Ask the app what it has, not its version.
 // Each registration is decided on its own, so an app that has only half of the new API still gets both pieces.
-export function registerAccountsScreen(client: PluginClientContext, Component: ComponentType<PluginScreenProps>): () => void {
+type AccountsScreenProps = PluginSurfaceProps & Pick<PluginScreenProps, "params">;
+
+export function registerAccountsScreen(client: PluginClientContext, Component: FunctionComponent<AccountsScreenProps>): () => void {
   const removeScreen = typeof client.addScreen === "function"
     ? client.addScreen({ id: SCREEN_ID, title: TITLE, Component })
     // A surface has no params; the screen component still gets the empty ones it was typed for.

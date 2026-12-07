@@ -1,4 +1,4 @@
-import type { PluginButtonIconProps, PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
+import type { PluginButtonIconProps, PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/react-native";
 import { useSyncExternalStore } from "react";
 import { applySwitch, listAccounts, listUsage, prepareSwitch } from "./shared/contracts";
@@ -32,7 +32,7 @@ export default function contribute(client: PluginClientContext) {
       </Modal>
     </>;
   }
-  function Accounts(props: PluginScreenProps) {
+  function Accounts(props: PluginSurfaceProps) {
     const runtimeError = useSyncExternalStore(runtime.subscribe, runtime.getError, runtime.getError);
     return <AccountsSurface {...props} onChanged={runtime.refresh} runtimeError={runtimeError} />;
   }

@@ -27,7 +27,7 @@ Listed in the [Paseo plugin directory](https://paseo.sh/plugins/dutchakdev/accou
 - The official **Paseo** CLI and at least one of **Claude Code** or **Codex** available to the daemon. A provider whose CLI is missing is skipped; after installing it, reload the plugin and select **Enable** in its section.
 - Claude or ChatGPT subscription authentication. API keys and custom authentication/provider overrides are unsupported.
 
-The plugin was checked against the Paseo 0.18.1 SDK and its daemon's account and usage APIs.
+The plugin's Accounts screen supports the Paseo 0.20 SDK and existing clients. Paseo 0.20 requires Claude Code 2.1.326 or newer for sessions that use MCP servers.
 
 The interface is in English. Reset dates use the viewing device's local time zone. See [installation](docs/installation.md) for remote hosts and [verification](docs/verification.md) for the scope of recorded testing.
 
