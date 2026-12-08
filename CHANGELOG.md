@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Official Anthropic and OpenAI API keys can be added as reserve accounts alongside subscriptions under each provider's **API keys** section in Accounts, with **Check**, **Replace key**, **Rename**, and **Remove** actions. Keys are validated against the official `/v1/models` endpoints only (no custom base URLs); Claude keys live in `<plugin data dir>/keys/<account id>` (`0600` in a `0700` directory) and reach the CLI only as `ANTHROPIC_API_KEY` at launch, while Codex keys are saved through `codex login --with-api-key` over stdin into the key profile's `auth.json` with `forced_login_method = "api"` in `config.toml`. Keys stay on the daemon, cannot be set as the default, and never appear in limits, the usage monitor, or Paseo's Usage view.
+- Per-provider **Continue on an API key** opt-in under **When every subscription is used up** (off by default, disabled while **Always use the default** is on). New agents and chat failovers move to a ready key whose models include the agent's model only when no signed-in subscription has room and at least one signed-in subscription is exhausted (a signed-out or unverified subscription does not open keys). Moves onto a key are exempt from the automatic-switch hourly cap and the left-within-the-hour list while keeping the one-switch-per-turn rule.
+- Automatic return from a reserve API key once a limits reading shows a subscription has room, checked at the end of a turn and whenever a new reading arrives, with no **Continue.** prompt and a chat note (*Back on \<account\>: its limit reset.*). An agent placed on a key by the user (**Apply**, `/account`, or at creation) stays on it.
+- Paid-per-token labeling across Accounts (**API key · paid per token**), the switcher, the composer chip (**paid per token**), and failover rows, with no balance or spend shown and spend-limit links to the Claude Console and OpenAI Platform.
+
 ## 0.11.7 - 2026-12-07
 
 ### Fixed
