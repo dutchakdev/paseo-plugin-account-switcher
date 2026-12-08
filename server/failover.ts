@@ -11,9 +11,10 @@ export type FailoverDecision =
  * Readings are taken as given; the caller refreshes them first. `resetsAt` is the latest end of the full windows:
  * the account stays blocked until the last of them resets; null when the evidence carries none.
  * The replacement is the first account a new agent would try instead. */
-export function failoverDecision(input: { currentId: string; accounts: readonly SelectionAccount[]; usage: readonly UsageSnapshot[]; model: string | null; now: number }): FailoverDecision | null {
+export function failoverDecision(input: { currentId: string; accounts: readonly SelectionAccount[]; usage: readonly UsageSnapshot[]; model: string | null; now: number; keys?: boolean }): FailoverDecision | null {
   const { currentId, usage, now } = input;
-  const evidence = { defaultId: currentId, accounts: input.accounts, usage, model: input.model, now };
+  if (input.accounts.find(account => account.id === currentId)?.kind === "apiKey") return null;
+  const evidence = { defaultId: currentId, accounts: input.accounts, usage, model: input.model, now, keys: input.keys };
   if (defaultBlocker(evidence) !== "exhausted") return null;
   const resets = (usage.find(item => item.accountId === currentId)?.windows ?? [])
     .filter(window => fullUntilReset(window, now))

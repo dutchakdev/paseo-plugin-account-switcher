@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blocker, launchOrder, room } from "../server/selection";
+import { blocker, defaultBlocker, keysOpen, launchOrder, returnTarget, room } from "../server/selection";
 import type { UsageSnapshot, UsageWindow } from "../shared/contracts";
 
 const now = Date.parse("2026-10-27T12:00:00Z");
@@ -11,6 +11,7 @@ const snapshot = (accountId: string, windows: UsageWindow[], extra: Partial<Usag
   fetchedAt: earlier, checkedAt: earlier, nextRetryAt: null, error: null, ...extra,
 });
 const ready = (id: string) => ({ id, authStatus: "ready", loginToken: null });
+const key = (id: string, models: string[] | null = null) => ({ id, authStatus: "ready", loginToken: null, kind: "apiKey" as const, models });
 
 describe("what proves an account would fail a new agent", () => {
   it("treats a window used up until a future reset as exhausted", () => {
@@ -79,5 +80,64 @@ describe("the order in which a new agent tries accounts", () => {
   it("offers only signed-in accounts without a sign-in in progress as replacements", () => {
     const pool = [ready("default"), { id: "signing-in", authStatus: "ready", loginToken: "t" }, { id: "signed-out", authStatus: "needs_auth", loginToken: null }, ready("spare")];
     expect(launchOrder({ defaultId: "default", accounts: pool, usage: [], model: null, now })).toEqual(["default", "spare"]);
+  });
+});
+
+describe("API keys in the order", () => {
+  it("leaves keys out while the opt-in is off or a subscription can take the agent", () => {
+    expect(launchOrder({ defaultId: "a", accounts: [ready("a"), key("k")], usage: [snapshot("a", [window(100)])], model: null, now })).toEqual(["a"]);
+    expect(launchOrder({ defaultId: "a", accounts: [ready("a"), ready("b"), key("k")], usage: [snapshot("a", [window(100)])], model: null, now, keys: true })).toEqual(["b", "a"]);
+  });
+  it("puts keys before a used-up default once every usable subscription ran out", () => {
+    expect(launchOrder({ defaultId: "a", accounts: [ready("a"), ready("b"), key("k1"), key("k2")],
+      usage: [snapshot("a", [window(100)]), snapshot("b", [window(100)])], model: null, now, keys: true })).toEqual(["k1", "k2", "a"]);
+  });
+  it("does not open keys for a subscription that is only signed out, signing in or unverified", () => {
+    const out = { id: "b", authStatus: "needs_auth", loginToken: null };
+    const signingIn = { id: "c", authStatus: "ready", loginToken: "t" };
+    const unverified = { id: "d", authStatus: "unknown", loginToken: null };
+    expect(keysOpen({ defaultId: "a", accounts: [ready("a"), key("k")], usage: [], model: null, now, keys: true })).toBe(false);
+    expect(keysOpen({ defaultId: "b", accounts: [out, key("k")], usage: [], model: null, now, keys: true })).toBe(false);
+    expect(keysOpen({ defaultId: "b", accounts: [out, signingIn, unverified, key("k")], usage: [snapshot("b", [window(100)]), snapshot("c", [window(100)]), snapshot("d", [window(100)])], model: null, now, keys: true })).toBe(false);
+    expect(keysOpen({ defaultId: "a", accounts: [ready("a"), out, key("k")], usage: [snapshot("a", [window(100)])], model: null, now, keys: true })).toBe(true);
+  });
+  it("skips a key that does not list the agent's model, when some account lists it", () => {
+    expect(launchOrder({ defaultId: "a", accounts: [ready("a"), key("k1", ["m-1"]), key("k2", ["m-2"])],
+      usage: [snapshot("a", [window(100)])], model: "m-2", now, keys: true })).toEqual(["k2", "a"]);
+    expect(launchOrder({ defaultId: "a", accounts: [ready("a"), key("k1", ["m-1"])],
+      usage: [snapshot("a", [window(100)])], model: "alias", now, keys: true })).toEqual(["k1", "a"]);
+  });
+  it("skips keys that are not ready or are signing in, and accepts keys without a model list", () => {
+    const badKey = { id: "k-bad", authStatus: "error", loginToken: null, kind: "apiKey" as const, models: ["m-2"] };
+    expect(launchOrder({ defaultId: "a", accounts: [ready("a"), badKey, key("k-any", null), key("k-other", ["m-1"])],
+      usage: [snapshot("a", [window(100)], { models: ["m-2"] })], model: "m-2", now, keys: true })).toEqual(["k-any", "a"]);
+  });
+  it("keeps subscription model detection independent of key model lists", () => {
+    const input = { defaultId: "a", accounts: [ready("a"), key("k", ["m-2"])],
+      usage: [snapshot("a", [window(10)], { models: ["m-1"] })], model: "m-2", now, keys: true };
+    expect(defaultBlocker(input)).toBeNull();
+    expect(keysOpen(input)).toBe(false);
+    expect(launchOrder(input)).toEqual(["a"]);
+  });
+});
+
+describe("going back from a key", () => {
+  const base = { defaultId: "a", accounts: [ready("a"), ready("b"), key("k")], model: null, now };
+  it("returns to the subscription it left once a reading shows room", () => {
+    expect(returnTarget({ ...base, returnTo: "a", usage: [snapshot("a", [window(10)])] })).toBe("a");
+  });
+  it("stays on the key without a reading, or while the target is still used up", () => {
+    expect(returnTarget({ ...base, returnTo: "a", usage: [] })).toBeNull();
+    expect(returnTarget({ ...base, returnTo: "a", usage: [snapshot("a", [window(100)]), snapshot("b", [window(100)])] })).toBeNull();
+  });
+  it("returns to another subscription when the one it left is gone or lacks the model", () => {
+    expect(returnTarget({ ...base, defaultId: "b", returnTo: "gone", usage: [snapshot("b", [window(10)])] })).toBe("b");
+    expect(returnTarget({ ...base, returnTo: "a", model: "m-2",
+      usage: [snapshot("a", [window(10)], { models: ["m-1"] }), snapshot("b", [window(10)], { models: ["m-2"] })] })).toBe("b");
+  });
+  it("falls back to the first subscription when anchor is missing, ignores unavailable readings, and accepts stale readings with room", () => {
+    expect(returnTarget({ ...base, defaultId: null, returnTo: "k", usage: [snapshot("a", [window(100, earlier)], { status: "stale" })] })).toBe("a");
+    expect(returnTarget({ ...base, returnTo: "a", usage: [snapshot("a", [window(10)], { status: "unavailable" })] })).toBeNull();
+    expect(returnTarget({ defaultId: null, returnTo: null, accounts: [key("k")], usage: [], model: null, now })).toBeNull();
   });
 });

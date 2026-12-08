@@ -11,6 +11,7 @@ const snapshot = (accountId: string, windows: UsageWindow[], extra: Partial<Usag
   fetchedAt: earlier, checkedAt: earlier, nextRetryAt: null, error: null, ...extra,
 });
 const ready = (id: string) => ({ id, authStatus: "ready", loginToken: null });
+const key = (id: string, models: string[] | null = null) => ({ id, authStatus: "ready", loginToken: null, kind: "apiKey" as const, models });
 const decide = (input: Partial<Parameters<typeof failoverDecision>[0]> & Pick<Parameters<typeof failoverDecision>[0], "accounts" | "usage">) =>
   failoverDecision({ currentId: "current", model: null, now, ...input });
 
@@ -91,6 +92,19 @@ describe("whether a failed turn ran out of its account's limit", () => {
     expect(decide({ accounts, usage: [snapshot("current", [window(100, soon)], { usageAllowed: false }), ...spares] })).toEqual({ kind: "offer", fromId: "current", toId: "roomy", resetsAt: soon });
     // A window that already reset says nothing about when the verdict lifts.
     expect(decide({ accounts, usage: [snapshot("current", [window(100, earlier)], { usageAllowed: false }), ...spares] })).toEqual({ kind: "offer", fromId: "current", toId: "roomy", resetsAt: null });
+  });
+  it("offers a key when no subscription has room and keys are on", () => {
+    const accounts = [ready("a"), ready("b"), key("k")], usage = [snapshot("a", [window(100)]), snapshot("b", [window(100)])];
+    expect(failoverDecision({ currentId: "a", accounts, usage, model: null, now, keys: true })).toMatchObject({ kind: "offer", toId: "k" });
+    expect(failoverDecision({ currentId: "a", accounts, usage, model: null, now })).toMatchObject({ kind: "none" });
+  });
+  it("offers a subscription before a key even when keys are on", () => {
+    const accounts = [ready("a"), ready("b"), key("k")], usage = [snapshot("a", [window(100)]), snapshot("b", [window(50)])];
+    expect(failoverDecision({ currentId: "a", accounts, usage, model: null, now, keys: true })).toMatchObject({ kind: "offer", toId: "b" });
+  });
+  it("offers nothing from a key: it has no readings", () => {
+    expect(failoverDecision({ currentId: "k", accounts: [ready("a"), key("k")], usage: [], model: null, now, keys: true })).toBeNull();
+    expect(failoverDecision({ currentId: "k", accounts: [ready("a"), key("k")], usage: [snapshot("k", [window(100)])], model: null, now, keys: true })).toBeNull();
   });
 });
 
