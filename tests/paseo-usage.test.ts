@@ -73,6 +73,10 @@ describe("discoverAccounts", () => {
       { key: usageKey("claude", otherClaudeIdentity), label: "work", harness: "Claude Code", input: { accountId: "work" } },
     ]);
   });
+  it("uses a healthy copy when another saved account for that login is in error", () => {
+    const broken = account({ id: "broken", authStatus: "error" }), ready = account({ id: "healthy" });
+    expect(discoverAccounts(registry(broken, ready), global).map(a => a.input)).toEqual([{ accountId: "healthy" }]);
+  });
   it("leaves unowned providers to Paseo even when another provider is integrated", () => {
     const current = account({ id: "system-codex", source: "system", provider: "codex", identityKey: codexIdentity });
     const same = account({ id: "personal", provider: "codex", identityKey: codexIdentity });

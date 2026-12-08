@@ -52,6 +52,13 @@ describe("registerAccountsScreen", () => {
     expect(app.addSidebarItem).toHaveBeenCalledExactlyOnceWith({ id: "accounts", title: "Accounts", icon: "Users", surface: "accounts" });
   });
 
+  it("removes the screen if the sidebar registration fails", () => {
+    const spies = clientSpies(), app = currentApp(spies);
+    app.addSidebarHeaderItem.mockImplementationOnce(() => { throw new Error("sidebar unavailable"); });
+    expect(() => registerAccountsScreen(asClient(app), Accounts)).toThrow("sidebar unavailable");
+    expect(spies.removeScreen).toHaveBeenCalledOnce();
+  });
+
   it("the returned cleanup removes both registrations", () => {
     const current = clientSpies(), older = clientSpies();
     registerAccountsScreen(asClient(currentApp(current)), Accounts)();

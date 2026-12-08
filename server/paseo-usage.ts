@@ -39,6 +39,8 @@ export function discoverAccounts(registry: Pick<Registry, "accounts" | "integrat
   const found = new Map<string, UsageAccount>();
   // Prefer a saved account's user-chosen name; the system entry is the fallback for the same identity.
   const accounts = [...registry.accounts.filter(a => a.source === "managed"), ...registry.accounts.filter(a => a.source === "system")];
+  // Among copies, prefer a verified login; preserve the managed name for equally healthy copies.
+  accounts.sort((a, b) => Number(b.authStatus === "ready") - Number(a.authStatus === "ready"));
   for (const account of accounts) {
     // `loginToken` marks a sign-in still in progress. An `error` status is a failed check, so the last limits stay worth showing.
     if (account.authStatus === "needs_auth" || account.loginToken || !account.identityKey) continue;
