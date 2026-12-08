@@ -5,9 +5,10 @@ import { join, dirname, resolve } from "node:path";
 import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { PaseoApi } from "./paseo-api";
-import { AccountSchema, missingCli, type LoginSession, type Provider } from "../shared/contracts";
+import { AccountSchema, missingCli, type Account, type LoginSession, type Provider } from "../shared/contracts";
 import { AccountStore, accountFrom, boundAccount, type Registry, type StoredAccount, type StoredBinding } from "./store";
-import { prepareProfile } from "./profiles";
+import { buildAccountEnv, prepareProfile } from "./profiles";
+import { checkApiKey, keyHint, keyIdentity, readCodexKey, readKeyFile, removeKeyFile, writeCodexKey, writeKeyFile } from "./api-keys";
 import { accountCommand, accountEnvironment, launchLogin, probeAccount, removeAccountCredentials } from "./auth";
 import { installIntegration, restoreIntegration, writeLaunchers, prepareRuntime, reconcileIntegration } from "./integration";
 import { SwitchRefusal, SwitchService } from "./switching";
@@ -53,8 +54,10 @@ export class AccountController {
  private readonly startingLogins=new Set<string>();
  private disposed=false;
  private readonly logins:LoginSessions;
- constructor(root=join(process.env.PASEO_HOME||join(homedir(),".paseo"),"account-switcher"),loginDependencies:Omit<LoginDependencies,"finish">={}) {
+ private readonly keyDependencies:{check:typeof checkApiKey;writeCodexKey:typeof writeCodexKey};
+ constructor(root=join(process.env.PASEO_HOME||join(homedir(),".paseo"),"account-switcher"),loginDependencies:Omit<LoginDependencies,"finish">={},keyDependencies:Partial<{check:typeof checkApiKey;writeCodexKey:typeof writeCodexKey}>={}) {
   this.store=new AccountStore(root);
+  this.keyDependencies={check:keyDependencies.check??checkApiKey,writeCodexKey:keyDependencies.writeCodexKey??writeCodexKey};
   this.logins=new LoginSessions({...loginDependencies,finish:(id,token,successful)=>this.completeBackgroundLogin(id,token,successful)});
   this.ready=this.store.initialize({claude:resolve(process.env.CLAUDE_CONFIG_DIR||join(homedir(),".claude")),codex:resolve(process.env.CODEX_HOME||join(homedir(),".codex"))}).then(async()=>{
    await writeLaunchers(this.store);
@@ -157,6 +160,7 @@ export class AccountController {
   await this.ready;
   if(id===null){await this.store.change(r=>{r.defaults[provider]=null;});return;}
   const before=await this.store.read(),account=accountFrom(before,id);
+  if(account.kind==="apiKey")throw new Error("An API key cannot be the default.");
   if(account.provider!==provider)throw new Error("The account belongs to another provider.");
   if(account.loginToken)throw new Error("Account sign-in is still in progress.");
   const checked=await this.checkAccount(id);
@@ -170,6 +174,34 @@ export class AccountController {
   const task=(async()=>{
    const state=await this.store.read(), account=accountFrom(state,id);
    if(!state.available[account.provider])throw new Error(missingCli(account.provider));
+   if(account.kind==="apiKey"){
+    const raw=account.provider==="claude"?await readKeyFile(this.store.root,account.id):await readCodexKey(account.home);
+    const key=raw?.trim()||null;
+    if(!key){
+     return this.store.change(r=>{
+      const current=accountFrom(r,id);
+      if(current.generation!==account.generation)return current;
+      current.authStatus="needs_auth";
+      return current;
+     });
+    }
+    const result=await this.keyDependencies.check(account.provider,key);
+    return this.store.change(r=>{
+     const current=accountFrom(r,id);
+     if(current.generation!==account.generation)return current;
+     if(result.status==="ready"){
+      current.authStatus="ready";
+      current.models=result.models.length?result.models:null;
+      const identity=keyIdentity(key);
+      if(current.identityKey!==identity){current.identityKey=identity;current.keyHint=keyHint(key);current.generation++;}
+     }else if(result.status==="rejected"){
+      current.authStatus="needs_auth";
+     }else{
+      current.authStatus="error";
+     }
+     return current;
+    });
+   }
    if(account.loginToken)throw new Error("Finish signing in, then click “Check sign-in”.");
    let identity:Awaited<ReturnType<typeof probeAccount>>;
    let stableVersion:string|undefined;
@@ -207,9 +239,9 @@ export class AccountController {
   await this.reconcileLogins();
   const initial=await this.store.read();
   const target=initial.accounts.find(account=>account.id===input.verifyAccountId);
-  if(target&&initial.available[target.provider]&&initial.commands[target.provider]&&!target.loginToken)await this.checkAccount(target.id,true).catch(()=>{this.credentialProofs.delete(target.id);});
+  if(target&&target.kind!=="apiKey"&&initial.available[target.provider]&&initial.commands[target.provider]&&!target.loginToken)await this.checkAccount(target.id,true).catch(()=>{this.credentialProofs.delete(target.id);});
   const state=await this.store.read();
-  return state.accounts.filter(a=>state.available[a.provider]&&state.commands[a.provider]&&!a.loginToken).map(account=>this.toQuotaAccount(account,state));
+  return state.accounts.filter(a=>a.kind!=="apiKey"&&state.available[a.provider]&&state.commands[a.provider]&&!a.loginToken).map(account=>this.toQuotaAccount(account,state));
  }
  private toQuotaAccount(account:StoredAccount,state:Registry):QuotaAccount {
    const env=accountEnvironment(account,state);
@@ -227,12 +259,86 @@ export class AccountController {
   try{const state=await this.store.read();await prepareProfile({provider,home:account.home,sourceHome:state.sourceHomes[provider],sourceEnvironment:state.sourceEnvironment[provider]});return AccountSchema.parse(account);}
   catch(error){await this.store.remove(account.id,async()=>{await rm(dirname(account.home),{recursive:true,force:true});});throw error;}
  }
+ private async verifyApiKey(provider:Provider,key:string):Promise<string[]|null>{
+  const result=await this.keyDependencies.check(provider,key);
+  if(result.status==="rejected")throw new Error("The key was rejected.");
+  if(result.status==="unverified")throw new Error("Could not verify the key; try again.");
+  return result.models.length?result.models:null;
+ }
+ private async storeApiKey(provider:Provider,account:StoredAccount,state:Registry,key:string):Promise<void>{
+  if(provider==="claude")await writeKeyFile(this.store.root,account.id,key);
+  else await this.keyDependencies.writeCodexKey(accountCommand(state,"codex"),buildAccountEnv("codex",account.home,process.env),key);
+ }
+ async addKey(provider:Provider,label:string,key:string):Promise<Account>{
+  await this.ready;
+  const trimmed=key.trim();
+  if(!(await this.store.read()).available[provider])throw new Error(missingCli(provider));
+  const models=await this.verifyApiKey(provider,trimmed);
+  const identity=keyIdentity(trimmed);
+  const duplicate=(await this.store.read()).accounts.find(a=>a.provider===provider&&a.identityKey===identity);
+  if(duplicate)throw new Error(`This key is already added as ${duplicate.label}.`);
+  const account=await this.store.add(provider,label,"apiKey");
+  try{
+   const state=await this.store.read();
+   await prepareProfile({provider,home:account.home,sourceHome:state.sourceHomes[provider],sourceEnvironment:state.sourceEnvironment[provider],kind:"apiKey"});
+   await this.storeApiKey(provider,account,state,trimmed);
+   return await this.store.change(r=>{
+    const conflict=r.accounts.find(a=>a.id!==account.id&&a.provider===provider&&a.identityKey===identity);
+    if(conflict)throw new Error(`This key is already added as ${conflict.label}.`);
+    const current=accountFrom(r,account.id);
+    current.identityKey=identity;
+    current.keyHint=keyHint(trimmed);
+    current.models=models;
+    current.plan="API key";
+    current.email=null;
+    current.authStatus="ready";
+    return AccountSchema.parse(current);
+   });
+  }catch(error){
+   await this.store.remove(account.id,async()=>{
+    await removeKeyFile(this.store.root,account.id);
+    await rm(dirname(account.home),{recursive:true,force:true});
+   });
+   throw error;
+  }
+ }
+ async replaceKey(id:string,key:string):Promise<Account>{
+  await this.ready;
+  const trimmed=key.trim();
+  const initial=await this.store.read(),account=accountFrom(initial,id);
+  if(account.kind!=="apiKey")throw new Error("Only an API key can be replaced.");
+  if(!initial.available[account.provider])throw new Error(missingCli(account.provider));
+  const models=await this.verifyApiKey(account.provider,trimmed);
+  const identity=keyIdentity(trimmed);
+  const state=await this.store.read(),current=accountFrom(state,id);
+  if(current.kind!=="apiKey")throw new Error("Only an API key can be replaced.");
+  const duplicate=state.accounts.find(a=>a.id!==id&&a.provider===current.provider&&a.identityKey===identity);
+  if(duplicate)throw new Error(`This key is already added as ${duplicate.label}.`);
+  await this.storeApiKey(current.provider,current,state,trimmed);
+  return this.store.change(r=>{
+   const updated=accountFrom(r,id);
+   if(updated.kind!=="apiKey")throw new Error("Only an API key can be replaced.");
+   const conflict=r.accounts.find(a=>a.id!==id&&a.provider===updated.provider&&a.identityKey===identity);
+   if(conflict)throw new Error(`This key is already added as ${conflict.label}.`);
+   updated.identityKey=identity;
+   updated.keyHint=keyHint(trimmed);
+   updated.models=models;
+   updated.authStatus="ready";
+   updated.generation++;
+   return AccountSchema.parse(updated);
+  });
+ }
+ async setKeyFallback(provider:Provider,enabled:boolean):Promise<void>{
+  await this.ready;
+  await this.store.change(r=>{r.keyFallback[provider]=enabled;});
+ }
  async login(paseo:PaseoApi,id:string,workspaceId?:string,mode?:"device"|"browser") {
   await this.ready;
+  if(accountFrom(await this.store.read(),id).kind==="apiKey")throw new Error("An API key has no sign-in. Use Replace key instead.");
   await this.reconcileDeletedAgents(paseo);
   if(this.startingLogins.has(id))throw new Error("Sign-in is already being prepared.");
   const token=randomUUID();
-  await this.store.change(state=>{const account=accountFrom(state,id);if(account.source!=="managed")throw new Error("Add a separate account for isolated sign-in.");if(account.loginToken)throw new Error("Sign-in is already open. Continue in the Paseo terminal.");if(state.bindings.some(b=>b.currentAccountId===id||b.launchAccountId===id||b.currentAccountId===null&&b.pendingAccountId===id))throw new Error("Switch agents away from this account before signing in again.");account.loginToken=token;account.login=null;});
+  await this.store.change(state=>{const account=accountFrom(state,id);if(account.kind==="apiKey")throw new Error("An API key has no sign-in. Use Replace key instead.");if(account.source!=="managed")throw new Error("Add a separate account for isolated sign-in.");if(account.loginToken)throw new Error("Sign-in is already open. Continue in the Paseo terminal.");if(state.bindings.some(b=>b.currentAccountId===id||b.launchAccountId===id||b.currentAccountId===null&&b.pendingAccountId===id))throw new Error("Switch agents away from this account before signing in again.");account.loginToken=token;account.login=null;});
   this.usage.invalidate(id);
   this.startingLogins.add(id);
   try{
@@ -248,6 +354,7 @@ export class AccountController {
  async startLogin(paseo:PaseoApi,id:string,mode:"device"|"browser"="device"):Promise<LoginSession>{
   await this.ready;
   if(this.disposed)throw new Error("Account sign-in is shutting down. Try again shortly.");
+  if(accountFrom(await this.store.read(),id).kind==="apiKey")throw new Error("An API key has no sign-in. Use Replace key instead.");
   await this.reconcileDeletedAgents(paseo);
   if(this.startingLogins.has(id))throw new Error("Sign-in is already being prepared.");
   this.startingLogins.add(id);
@@ -330,7 +437,7 @@ export class AccountController {
    await this.store.change(r=>{const a=accountFrom(r,id);if(a.loginToken===before.loginToken){a.loginToken=null;a.login=null;}});
   }
   const account=await this.checkAccount(id);
-  void this.usage.refresh(id).catch(()=>{});
+  if(account.kind!=="apiKey")void this.usage.refresh(id).catch(()=>{});
   return AccountSchema.parse(account);
  }
  async remove(id:string,paseo?:PaseoApi) {
@@ -341,12 +448,12 @@ export class AccountController {
    if(account.loginToken)throw new Error("Finish signing in in the terminal first.");
    if(!/^[A-Za-z0-9_-]+$/.test(id)||resolve(account.home)!==join(this.store.root,"accounts",id,account.provider))throw new Error("Invalid profile path.");
    const root=await realpath(this.store.root),paths:string[]=[];
-   for(const [directory,name] of [["accounts",id],["login",id],["logins",`${id}.json`]]){
+   for(const [directory,name] of [["accounts",id],["login",id],["logins",`${id}.json`],["keys",id]]){
     const parent=join(this.store.root,directory);
     try{if(!(await lstat(parent)).isDirectory()||await realpath(parent)!==join(root,directory))throw new Error("The plugin directory has been redirected; cleanup was refused.");paths.push(join(parent,name));}
     catch(error){if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;}
    }
-   await removeAccountCredentials(account,state);
+   if(account.kind!=="apiKey")await removeAccountCredentials(account,state);
    for(const path of paths)await rm(path,{recursive:true,force:true});
   });
   await this.usage.invalidate(id);

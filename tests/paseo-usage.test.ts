@@ -124,6 +124,15 @@ describe("discoverAccounts", () => {
     const first = account({ id: "first", identityKey: otherClaudeIdentity }), second = account({ id: "second", identityKey: otherClaudeIdentity });
     expect(discoverAccounts(registry(first, second), global).map(a => a.input)).toEqual([{ accountId: "first" }]);
   });
+  it("skips API key accounts", () => {
+    const claudeKey = account({ id: "key-claude", provider: "claude", kind: "apiKey", label: "Claude Key", identityKey: "apikey:0123456789abcdef" });
+    const codexKey = account({ id: "key-codex", provider: "codex", kind: "apiKey", label: "Codex Key", identityKey: "apikey:fedcba9876543210" });
+    const work = account({ id: "work", label: "Work", identityKey: otherClaudeIdentity });
+    const state = registry(system, work, claudeKey, codexKey);
+    expect(discoverAccounts(state, global).map(a => a.input)).toEqual([{ accountId: "work" }]);
+    state.integration = { enabled: true, error: null, providers: ["claude", "codex"] };
+    expect(discoverAccounts(state, global).map(a => a.input)).toEqual([{ accountId: "work" }, { accountId: "system-claude" }]);
+  });
   it("leaves the session scope to Paseo's own source", () => {
     const work = account({ id: "work", identityKey: otherClaudeIdentity });
     expect(discoverAccounts(registry(system, work), { kind: "session", provider: "claude", env: { CLAUDE_CONFIG_DIR: "/profiles/work" } })).toEqual([]);
