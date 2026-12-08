@@ -31,6 +31,7 @@ export default function contribute(server:PluginServerContext){
  const keyReturn=new KeyReturn({
   read:async()=>{await controller.ready;return controller.store.read();},
   usage:()=>controller.usage.list(),
+  current:(paseo,id,provider,registry)=>controller.accountOf(paseo,id,provider,registry),
   model:async(paseo,id)=>{const snapshot=await paseo.agents.ref(id).refresh().catch(()=>null);return snapshot?.agent.runtimeInfo?.model||snapshot?.agent.model||null;},
   switchTo:async(paseo,id,acc)=>{await controller.ensureRuntime(paseo);await controller.switcher(paseo).switchTo(id,acc);},
   note:appendAccountNote,

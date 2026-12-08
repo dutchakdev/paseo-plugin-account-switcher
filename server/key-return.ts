@@ -1,4 +1,4 @@
-import type { UsageSnapshot } from "../shared/contracts";
+import type { Provider, UsageSnapshot } from "../shared/contracts";
 import type { AccountNote } from "../shared/timeline";
 import type { PaseoApi } from "./paseo-api";
 import { returnTarget } from "./selection";
@@ -8,6 +8,7 @@ import { SwitchRefusal } from "./switching";
 export interface KeyReturnDependencies {
   read(): Promise<Registry>;
   usage(): Promise<UsageSnapshot[]>;
+  current(paseo: PaseoApi, agentId: string, provider: Provider, registry: Registry): Promise<string | null>;
   model(paseo: PaseoApi, agentId: string): Promise<string | null>;
   switchTo(paseo: PaseoApi, agentId: string, accountId: string): Promise<void>;
   note(paseo: PaseoApi, agentId: string, note: AccountNote): Promise<void>;
@@ -15,9 +16,18 @@ export interface KeyReturnDependencies {
 }
 
 type Candidate = { binding: StoredBinding; keyAccount: StoredAccount };
+type BindingSnapshot = Pick<StoredBinding, "status" | "currentAccountId" | "launchAccountId" | "pendingAccountId" | "returnTo">;
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const singleLine = (text: string) => text.replace(/\s+/g, " ").trim();
+const eligible = (binding: StoredBinding) => (binding.status === "ready" && binding.pendingAccountId === null) || binding.status === "error";
+const sameSnapshot = (binding: StoredBinding, provider: Provider, expected: BindingSnapshot) =>
+  binding.provider === provider
+  && binding.status === expected.status
+  && binding.currentAccountId === expected.currentAccountId
+  && binding.launchAccountId === expected.launchAccountId
+  && binding.pendingAccountId === expected.pendingAccountId
+  && binding.returnTo === expected.returnTo;
 
 export class KeyReturn {
   private readonly active = new Set<string>();
@@ -41,9 +51,11 @@ export class KeyReturn {
     const claimed: Candidate[] = [];
     for (const binding of registry.bindings) {
       if (agentId !== undefined && binding.agentId !== agentId) continue;
-      if (binding.returnTo === null || binding.status !== "ready" || !binding.currentAccountId) continue;
+      if (binding.returnTo === null || !eligible(binding)) continue;
       if (!registry.integration.providers.includes(binding.provider)) continue;
-      const keyAccount = registry.accounts.find(a => a.id === binding.currentAccountId && a.provider === binding.provider && a.kind === "apiKey");
+      const accountId = binding.currentAccountId ?? binding.launchAccountId;
+      if (!accountId) continue;
+      const keyAccount = registry.accounts.find(a => a.id === accountId && a.provider === binding.provider && a.kind === "apiKey");
       if (!keyAccount || this.active.has(binding.agentId)) continue;
       this.active.add(binding.agentId);
       claimed.push({ binding, keyAccount });
@@ -68,11 +80,39 @@ export class KeyReturn {
 
   private async returnOne(paseo: PaseoApi, registry: Registry, usage: UsageSnapshot[], candidate: Candidate): Promise<void> {
     const { binding, keyAccount } = candidate;
-    const model = await this.deps.model(paseo, binding.agentId).catch(() => null);
-    const accounts = registry.accounts.filter(a => a.provider === binding.provider);
+    let confirmed: string | null;
+    try {
+      confirmed = await this.deps.current(paseo, binding.agentId, binding.provider, registry);
+    } catch (error) {
+      console.error(`Could not confirm account for agent ${binding.agentId}: ${errorMessage(error)}`);
+      return;
+    }
+    if (confirmed !== keyAccount.id) return;
+    let afterConfirm: Registry;
+    try {
+      afterConfirm = await this.deps.read();
+    } catch (error) {
+      console.error(`Could not re-read accounts for agent ${binding.agentId}: ${errorMessage(error)}`);
+      return;
+    }
+    if (!afterConfirm.integration.enabled || !afterConfirm.integration.providers.includes(binding.provider)) return;
+    const snapshot = afterConfirm.bindings.find(b => b.agentId === binding.agentId);
+    if (!snapshot || snapshot.provider !== binding.provider || snapshot.returnTo === null || !eligible(snapshot)) return;
+    if ((snapshot.currentAccountId ?? snapshot.launchAccountId) !== keyAccount.id) return;
+    const confirmedKey = afterConfirm.accounts.find(a => a.id === keyAccount.id && a.provider === snapshot.provider && a.kind === "apiKey");
+    if (!confirmedKey) return;
+    const expected: BindingSnapshot = {
+      status: snapshot.status,
+      currentAccountId: snapshot.currentAccountId,
+      launchAccountId: snapshot.launchAccountId,
+      pendingAccountId: snapshot.pendingAccountId,
+      returnTo: snapshot.returnTo,
+    };
+    const model = await this.deps.model(paseo, snapshot.agentId).catch(() => null);
+    const accounts = afterConfirm.accounts.filter(a => a.provider === snapshot.provider);
     const targetId = returnTarget({
-      returnTo: binding.returnTo,
-      defaultId: registry.defaults[binding.provider],
+      returnTo: expected.returnTo,
+      defaultId: afterConfirm.defaults[snapshot.provider],
       accounts,
       usage,
       model,
@@ -85,26 +125,26 @@ export class KeyReturn {
     try {
       latest = await this.deps.read();
     } catch (error) {
-      console.error(`Could not re-read accounts for agent ${binding.agentId}: ${errorMessage(error)}`);
+      console.error(`Could not re-read accounts for agent ${snapshot.agentId}: ${errorMessage(error)}`);
       return;
     }
-    if (!latest.integration.enabled || !latest.integration.providers.includes(binding.provider)) return;
-    const current = latest.bindings.find(b => b.agentId === binding.agentId);
-    if (!current || current.provider !== binding.provider || current.status !== "ready" || current.currentAccountId !== binding.currentAccountId || current.returnTo === null || current.returnTo !== binding.returnTo) return;
+    if (!latest.integration.enabled || !latest.integration.providers.includes(snapshot.provider)) return;
+    const current = latest.bindings.find(b => b.agentId === snapshot.agentId);
+    if (!current || !sameSnapshot(current, snapshot.provider, expected)) return;
     try {
-      await this.deps.switchTo(paseo, binding.agentId, target.id);
+      await this.deps.switchTo(paseo, snapshot.agentId, target.id);
     } catch (error) {
       if (error instanceof SwitchRefusal) {
-        console.log(`Could not return agent ${binding.agentId} from API key: ${singleLine(error.message)}`);
+        console.log(`Could not return agent ${snapshot.agentId} from API key: ${singleLine(error.message)}`);
       } else {
-        console.error(`Could not return agent ${binding.agentId} from API key: ${errorMessage(error)}`);
+        console.error(`Could not return agent ${snapshot.agentId} from API key: ${errorMessage(error)}`);
       }
       return;
     }
     try {
-      await this.deps.note(paseo, binding.agentId, { kind: "returned", from: keyAccount.label, to: target.label, reason: null });
+      await this.deps.note(paseo, snapshot.agentId, { kind: "returned", from: confirmedKey.label, to: target.label, reason: null });
     } catch (error) {
-      console.error(`Could not add return note for agent ${binding.agentId}: ${errorMessage(error)}`);
+      console.error(`Could not add return note for agent ${snapshot.agentId}: ${errorMessage(error)}`);
     }
   }
 }

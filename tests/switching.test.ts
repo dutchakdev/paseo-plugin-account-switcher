@@ -537,4 +537,16 @@ describe("API key fallback and returnTo bookkeeping",()=>{
   expect(await service().bindNewAgent("agent-2","claude",null,"Backup")).toEqual({accountId:k.id,defaultId:a.id,reason:"requested"});
   expect((await binding("agent-2"))?.returnTo).toBeNull();
  });
+
+ it("leaves the previous returnTo intact when switchTo(key) is refused before switching starts",async()=>{
+  const {a,k,k2,binding,service}=await keyPool();
+  const svc=service();
+  await svc.prepare("agent-1",a.id);
+  await svc.apply("agent-1",a.id);
+  await svc.switchTo("agent-1",k.id);
+  expect((await binding("agent-1"))?.returnTo).toBe(a.id);
+  const busy=service({inspect:async()=>({provider:"claude",busy:true,archived:false})});
+  await expect(busy.switchTo("agent-1",k2.id)).rejects.toThrow("Wait for the agent to finish its response.");
+  expect(await binding("agent-1")).toMatchObject({currentAccountId:k.id,pendingAccountId:null,status:"ready",returnTo:a.id});
+ });
 });

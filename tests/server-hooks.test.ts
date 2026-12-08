@@ -13,7 +13,7 @@ const controller = vi.hoisted(() => {
   const switchTo = vi.fn(async (agentId: string, accountId: string): Promise<unknown> => { await prepare(agentId, accountId); return apply(agentId, accountId); });
   const registry = {
     accounts: [{ id: "system-codex", label: "Current CLI · Codex", kind: "subscription" as "subscription" | "apiKey", source: "system", provider: "codex", home: "/home/me/.codex", authStatus: "ready", loginToken: null, models: null as string[] | null }, { id: "work", label: "Work", kind: "subscription" as "subscription" | "apiKey", source: "managed", provider: "codex", home: "/profiles/work", authStatus: "ready", loginToken: null, models: null as string[] | null }, { id: "second", label: "Second", kind: "subscription" as "subscription" | "apiKey", source: "managed", provider: "codex", home: "/profiles/second", authStatus: "ready", loginToken: null, models: null as string[] | null }],
-    bindings: [{ agentId: "agent-1", provider: "codex", currentAccountId: "work", launchAccountId: "work" }] as { agentId: string; provider: string; currentAccountId: string | null; launchAccountId: string | null; status?: string; returnTo?: string | null }[],
+    bindings: [{ agentId: "agent-1", provider: "codex", currentAccountId: "work", launchAccountId: "work" }] as { agentId: string; provider: string; currentAccountId: string | null; launchAccountId: string | null; pendingAccountId?: string | null; status?: string; returnTo?: string | null }[],
     defaults: { claude: null as string | null, codex: null as string | null },
     fallback: { claude: true, codex: true },
     keyFallback: { claude: false, codex: false },
@@ -864,14 +864,26 @@ describe("API key failover and return", () => {
     } finally { keyReturnCheck.mockRestore(); }
   });
   it("brings a key agent back to its subscription when a turn ends and room has returned", async () => {
-    controller.registry.bindings = [{ agentId: "agent-1", provider: "codex", currentAccountId: "k", launchAccountId: "k", status: "ready", returnTo: "work" }];
+    controller.registry.bindings = [{ agentId: "agent-1", provider: "codex", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, status: "ready", returnTo: "work" }];
     cached(reading("work", 20), reading("second", 100), reading("system-codex", 100));
-    const { on, cleanup } = startAll(), { appended, paseo } = paseoRecorder({ runtimeInfo: { model: "gpt-5" } });
+    const { on, cleanup } = startAll(), { appended, sent, paseo } = paseoRecorder({ runtimeInfo: { model: "gpt-5" } });
     await on.get("agent.turn_ended")!(ended({ kind: "completed" }), { paseo });
     await vi.waitFor(() => expect(controller.switchTo).toHaveBeenCalledWith("agent-1", "work"));
     await vi.waitFor(() => expect(appended).toHaveLength(1));
     expect(appended[0]).toMatchObject({ agentId: "agent-1", item: { kind: "account-note", data: { kind: "returned", from: "PayG", to: "Work", reason: null } } });
     expect(noteText(appended[0].item.data)).toBe("Back on Work: its limit reset.");
+    expect(sent).toEqual([]);
+    await cleanup();
+  });
+  it("brings back an unconfirmed headless key agent once its receipt confirms the launch", async () => {
+    controller.registry.bindings = [{ agentId: "agent-1", provider: "codex", currentAccountId: null, launchAccountId: "k", pendingAccountId: null, status: "ready", returnTo: "work" }];
+    controller.receipts.add("agent-1");
+    cached(reading("work", 20), reading("second", 100), reading("system-codex", 100));
+    const { on, cleanup } = startAll(), { appended, sent, paseo } = paseoRecorder({ runtimeInfo: { model: "gpt-5" } });
+    await on.get("agent.turn_ended")!(ended({ kind: "completed" }), { paseo });
+    await vi.waitFor(() => expect(controller.switchTo).toHaveBeenCalledWith("agent-1", "work"));
+    await vi.waitFor(() => expect(appended).toHaveLength(1));
+    expect(sent).toEqual([]);
     await cleanup();
   });
 });

@@ -93,11 +93,14 @@ function setup(overrides: { registry?: Registry; snapshots?: UsageSnapshot[] } =
   const snapshots = overrides.snapshots ?? [okSnapshot("a", 20)];
   const read = vi.fn(async () => registry);
   const usage = vi.fn(async () => snapshots);
+  const current = vi.fn<(...args: [PaseoApi, string, StoredBinding["provider"], Registry]) => Promise<string | null>>(
+    async (_paseo, agentId, provider, state) => state.bindings.find(b => b.agentId === agentId && b.provider === provider)?.currentAccountId ?? null,
+  );
   const model = vi.fn<(...args: [PaseoApi, string]) => Promise<string | null>>(async () => null);
   const switchTo = vi.fn<(...args: [PaseoApi, string, string]) => Promise<void>>(async () => {});
   const note = vi.fn(async () => {});
-  const keyReturn = new KeyReturn({ read, usage, model, switchTo, note, now: () => NOW });
-  return { registry, snapshots, read, usage, model, switchTo, note, keyReturn };
+  const keyReturn = new KeyReturn({ read, usage, current, model, switchTo, note, now: () => NOW });
+  return { registry, snapshots, read, usage, current, model, switchTo, note, keyReturn };
 }
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -110,17 +113,50 @@ describe("KeyReturn", () => {
     expect(note).toHaveBeenCalledWith(paseo, "agent-1", { kind: "returned", from: "Backup", to: "Work", reason: null });
   });
 
-  it("leaves alone agents on a key the user chose, on a subscription, switching, or unconfirmed", async () => {
+  it("leaves alone agents on a key the user chose, on a subscription, switching, with a pending choice, or whose launch is unconfirmed", async () => {
     const { registry, keyReturn, switchTo, note } = setup();
     registry.bindings = [
       binding({ agentId: "agent-1", returnTo: null }),
       binding({ agentId: "agent-2", currentAccountId: "a", returnTo: "a" }),
       binding({ agentId: "agent-3", returnTo: "a", status: "switching" }),
       binding({ agentId: "agent-4", currentAccountId: null, launchAccountId: "k", returnTo: "a" }),
+      binding({ agentId: "agent-5", pendingAccountId: "b", returnTo: "a" }),
     ];
     await keyReturn.check(paseo);
     expect(switchTo).not.toHaveBeenCalled();
     expect(note).not.toHaveBeenCalled();
+  });
+
+  it("returns an unconfirmed key binding once current() confirms the launch", async () => {
+    const { registry, keyReturn, current, switchTo, note } = setup();
+    registry.bindings = [binding({ agentId: "agent-1", currentAccountId: null, launchAccountId: "k", returnTo: "a" })];
+    current.mockImplementationOnce(async (_paseo, agentId) => {
+      const target = registry.bindings.find(b => b.agentId === agentId);
+      if (target) target.currentAccountId = "k";
+      return "k";
+    });
+    await keyReturn.check(paseo);
+    expect(current).toHaveBeenCalledWith(paseo, "agent-1", "claude", registry);
+    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a");
+    expect(note).toHaveBeenCalledWith(paseo, "agent-1", { kind: "returned", from: "Backup", to: "Work", reason: null });
+  });
+
+  it("skips an unconfirmed key binding when current() returns null", async () => {
+    const { registry, keyReturn, current, switchTo, note } = setup();
+    registry.bindings = [binding({ agentId: "agent-1", currentAccountId: null, launchAccountId: "k", returnTo: "a" })];
+    current.mockResolvedValueOnce(null);
+    await keyReturn.check(paseo);
+    expect(current).toHaveBeenCalledWith(paseo, "agent-1", "claude", registry);
+    expect(switchTo).not.toHaveBeenCalled();
+    expect(note).not.toHaveBeenCalled();
+  });
+
+  it("returns a rolled-back key binding left in status error with returnTo intact", async () => {
+    const { registry, keyReturn, switchTo, note } = setup();
+    registry.bindings = [binding({ agentId: "agent-1", status: "error", currentAccountId: "k", launchAccountId: "k", pendingAccountId: "a", returnTo: "a", error: "The account switch failed. The previous account was restored." })];
+    await keyReturn.check(paseo);
+    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a");
+    expect(note).toHaveBeenCalledWith(paseo, "agent-1", { kind: "returned", from: "Backup", to: "Work", reason: null });
   });
 
   it("leaves agents alone when integration is off or does not include the provider", async () => {
@@ -260,6 +296,24 @@ describe("KeyReturn", () => {
     await startedSwitching.keyReturn.check(paseo);
     expect(startedSwitching.switchTo).not.toHaveBeenCalled();
     expect(startedSwitching.note).not.toHaveBeenCalled();
+
+    const preparedManualChoice = setup();
+    preparedManualChoice.read
+      .mockResolvedValueOnce(preparedManualChoice.registry)
+      .mockResolvedValueOnce(preparedManualChoice.registry)
+      .mockResolvedValueOnce({ ...preparedManualChoice.registry, bindings: [binding({ agentId: "agent-1", pendingAccountId: "b" })] });
+    await preparedManualChoice.keyReturn.check(paseo);
+    expect(preparedManualChoice.switchTo).not.toHaveBeenCalled();
+    expect(preparedManualChoice.note).not.toHaveBeenCalled();
+
+    const changedLaunch = setup();
+    changedLaunch.read
+      .mockResolvedValueOnce(changedLaunch.registry)
+      .mockResolvedValueOnce(changedLaunch.registry)
+      .mockResolvedValueOnce({ ...changedLaunch.registry, bindings: [binding({ agentId: "agent-1", launchAccountId: "b" })] });
+    await changedLaunch.keyReturn.check(paseo);
+    expect(changedLaunch.switchTo).not.toHaveBeenCalled();
+    expect(changedLaunch.note).not.toHaveBeenCalled();
   });
 
   it("logs without paths, skips, and releases the claim when re-reading the binding fails", async () => {
