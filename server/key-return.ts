@@ -1,0 +1,100 @@
+import type { UsageSnapshot } from "../shared/contracts";
+import type { AccountNote } from "../shared/timeline";
+import type { PaseoApi } from "./paseo-api";
+import { returnTarget } from "./selection";
+import type { Registry, StoredAccount, StoredBinding } from "./store";
+import { SwitchRefusal } from "./switching";
+
+export interface KeyReturnDependencies {
+  read(): Promise<Registry>;
+  usage(): Promise<UsageSnapshot[]>;
+  model(paseo: PaseoApi, agentId: string): Promise<string | null>;
+  switchTo(paseo: PaseoApi, agentId: string, accountId: string): Promise<void>;
+  note(paseo: PaseoApi, agentId: string, note: AccountNote): Promise<void>;
+  now?(): number;
+}
+
+type Candidate = { binding: StoredBinding; keyAccount: StoredAccount };
+
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+const singleLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+export class KeyReturn {
+  private readonly active = new Set<string>();
+  private readonly now: () => number;
+
+  constructor(private readonly deps: KeyReturnDependencies) {
+    this.now = deps.now ?? Date.now;
+  }
+
+  /** Moves agents that reached a key without the user's choice back to a subscription with room. `agentId` limits it to one agent. */
+  async check(paseo: PaseoApi, agentId?: string): Promise<void> {
+    if (agentId !== undefined && this.active.has(agentId)) return;
+    let registry: Registry;
+    try {
+      registry = await this.deps.read();
+    } catch (error) {
+      console.error(`Could not read accounts for API key return: ${errorMessage(error)}`);
+      return;
+    }
+    if (!registry.integration.enabled) return;
+    const claimed: Candidate[] = [];
+    for (const binding of registry.bindings) {
+      if (agentId !== undefined && binding.agentId !== agentId) continue;
+      if (binding.returnTo === null || binding.status !== "ready" || !binding.currentAccountId) continue;
+      if (!registry.integration.providers.includes(binding.provider)) continue;
+      const keyAccount = registry.accounts.find(a => a.id === binding.currentAccountId && a.provider === binding.provider && a.kind === "apiKey");
+      if (!keyAccount || this.active.has(binding.agentId)) continue;
+      this.active.add(binding.agentId);
+      claimed.push({ binding, keyAccount });
+    }
+    if (!claimed.length) return;
+    let usage: UsageSnapshot[];
+    try {
+      usage = await this.deps.usage();
+    } catch (error) {
+      for (const candidate of claimed) this.active.delete(candidate.binding.agentId);
+      console.error(`Could not read usage for API key return: ${errorMessage(error)}`);
+      return;
+    }
+    await Promise.all(claimed.map(async candidate => {
+      try {
+        await this.returnOne(paseo, registry, usage, candidate);
+      } finally {
+        this.active.delete(candidate.binding.agentId);
+      }
+    }));
+  }
+
+  private async returnOne(paseo: PaseoApi, registry: Registry, usage: UsageSnapshot[], candidate: Candidate): Promise<void> {
+    const { binding, keyAccount } = candidate;
+    const model = await this.deps.model(paseo, binding.agentId).catch(() => null);
+    const accounts = registry.accounts.filter(a => a.provider === binding.provider);
+    const targetId = returnTarget({
+      returnTo: binding.returnTo,
+      defaultId: registry.defaults[binding.provider],
+      accounts,
+      usage,
+      model,
+      now: this.now(),
+    });
+    if (!targetId) return;
+    const target = accounts.find(a => a.id === targetId);
+    if (!target) return;
+    try {
+      await this.deps.switchTo(paseo, binding.agentId, target.id);
+    } catch (error) {
+      if (error instanceof SwitchRefusal) {
+        console.log(`Could not return agent ${binding.agentId} from API key: ${singleLine(error.message)}`);
+      } else {
+        console.error(`Could not return agent ${binding.agentId} from API key: ${errorMessage(error)}`);
+      }
+      return;
+    }
+    try {
+      await this.deps.note(paseo, binding.agentId, { kind: "returned", from: keyAccount.label, to: target.label, reason: null });
+    } catch (error) {
+      console.error(`Could not add return note for agent ${binding.agentId}: ${errorMessage(error)}`);
+    }
+  }
+}

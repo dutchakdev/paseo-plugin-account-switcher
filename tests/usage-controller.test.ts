@@ -48,4 +48,26 @@ describe("controller quota verification",()=>{
       expect(snapshot).toMatchObject({status:"stale",windows:result.windows});
     } finally {await restarted.close();}
   });
+  it("notifies onReading listeners on fresh readings, supports unsubscribe, and survives throwing listeners",async()=>{
+    const root=await mkdtemp(join(tmpdir(),"quota-on-reading-"));roots.push(root);
+    const error=vi.spyOn(console,"error").mockImplementation(()=>{});
+    boundary.probe.mockResolvedValue(identity);boundary.fetch.mockResolvedValue(result);
+    const controller=new AccountController(root);await controller.ready;
+    try {
+      await controller.store.change(state=>{state.commands.codex=[process.execPath];});
+      const failing=vi.fn(()=>{throw new Error("boom");});
+      const received:string[]=[];
+      const unsubscribeFailing=controller.onReading(failing);
+      const unsubscribeReceived=controller.onReading(snapshot=>{received.push(`${snapshot.accountId}:${snapshot.status}`);});
+      await controller.usage.refresh("system-codex");
+      expect(failing).toHaveBeenCalledTimes(1);
+      expect(received).toEqual(["system-codex:ok"]);
+      expect(error).toHaveBeenCalledWith("Usage listener failed: boom");
+      unsubscribeFailing();
+      unsubscribeReceived();
+      await controller.usage.refresh("system-codex");
+      expect(failing).toHaveBeenCalledTimes(1);
+      expect(received).toEqual(["system-codex:ok"]);
+    } finally {error.mockRestore();await controller.close();}
+  });
 });

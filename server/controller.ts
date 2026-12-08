@@ -5,7 +5,7 @@ import { join, dirname, resolve } from "node:path";
 import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { PaseoApi } from "./paseo-api";
-import { AccountSchema, missingCli, type Account, type LoginSession, type Provider } from "../shared/contracts";
+import { AccountSchema, missingCli, type Account, type LoginSession, type Provider, type UsageSnapshot } from "../shared/contracts";
 import { AccountStore, accountFrom, boundAccount, type Registry, type StoredAccount, type StoredBinding } from "./store";
 import { buildAccountEnv, prepareProfile } from "./profiles";
 import { checkApiKey, keyHint, keyIdentity, readCodexKey, readKeyFile, removeKeyFile, writeCodexKey, writeKeyFile } from "./api-keys";
@@ -55,6 +55,7 @@ export class AccountController {
  private disposed=false;
  private readonly logins:LoginSessions;
  private readonly keyDependencies:{check:typeof checkApiKey;writeCodexKey:typeof writeCodexKey};
+ private readonly readingListeners=new Set<(snapshot:UsageSnapshot)=>void>();
  constructor(root=join(process.env.PASEO_HOME||join(homedir(),".paseo"),"account-switcher"),loginDependencies:Omit<LoginDependencies,"finish">={},keyDependencies:Partial<{check:typeof checkApiKey;writeCodexKey:typeof writeCodexKey}>={}) {
   this.store=new AccountStore(root);
   this.keyDependencies={check:keyDependencies.check??checkApiKey,writeCodexKey:keyDependencies.writeCodexKey??writeCodexKey};
@@ -64,7 +65,7 @@ export class AccountController {
    // A crash during reload must not leave an unconfirmed account marked applied.
    await this.store.change(state=>{for(const b of state.bindings){if(b.status==="switching"){b.currentAccountId=null;b.launchToken=null;b.status="error";b.error="The account switch was interrupted. Account not confirmed; apply the account again.";}}});
   });
-  this.usage=createUsageService({getAccounts:input=>this.quotaAccounts(input),cachePath:join(root,"usage-cache.json"),checksEnabled:()=>usageChecksEnabled(join(dirname(root),"config.json"))});
+  this.usage=createUsageService({getAccounts:input=>this.quotaAccounts(input),cachePath:join(root,"usage-cache.json"),checksEnabled:()=>usageChecksEnabled(join(dirname(root),"config.json")),onReading:snapshot=>this.notifyReading(snapshot)});
   void this.ready.then(()=>{if(!this.disposed)this.usage.start();}).catch(()=>{});
  }
  async ensureRuntime(paseo:PaseoApi){
@@ -552,6 +553,19 @@ export class AccountController {
    if(agent.commands)await agent.commands().catch(()=>{/* The receipt check reports a failed start. */});
   }});
   this.switches.set(paseo,service);return service;
+ }
+ onReading(listener:(snapshot:UsageSnapshot)=>void):()=>void {
+  this.readingListeners.add(listener);
+  return()=>{this.readingListeners.delete(listener);};
+ }
+ private notifyReading(snapshot:UsageSnapshot){
+  const report=(error:unknown)=>console.error(`Usage listener failed: ${error instanceof Error?error.message:String(error)}`);
+  for(const listener of [...this.readingListeners]){
+   try{
+    const result:unknown=listener(snapshot);
+    if(result&&typeof (result as PromiseLike<unknown>).then==="function")void Promise.resolve(result).catch(report);
+   }catch(error){report(error);}
+  }
  }
  async close(){this.disposed=true;await this.logins.close();await this.usage.close();}
 }
