@@ -135,12 +135,19 @@ export class SwitchService {
    }
    if(!chosen)throw new SwitchRefusal("The default account requires authentication. Sign in or select another default account.");
    const chosenKey=accountFrom(state,chosen).kind==="apiKey";
+   // The opt-in may have been turned off while the key was checked. The default is then the fallback, so its own sign-in
+   // must be known: it is checked now when this call has not reached it yet.
+   if(chosenKey&&defaultStatus===undefined){
+     const now=await this.deps.store.read();
+     if(!(now.keyFallback[provider]&&now.fallback[provider]))defaultStatus=(await this.deps.checkAccount(selected)).authStatus;
+   }
    // Only the official probe's `needs_auth` means sign-in; a timeout or an unknown answer is reported as unverified.
    const reason:Blocker|"sign-in"|"unverified"|"key"|null=chosen===selected?null:chosenKey?"key":defaultBlocker(evidence)??(defaultStatus==="needs_auth"?"sign-in":"unverified");
    const bound=await this.deps.store.change(r=>{
      if(!r.integration.enabled||!r.integration.providers.includes(provider)||r.bindings.some(b=>b.agentId===agentId))return;
      if(r.defaults[provider]!==selected)throw new SwitchRefusal("The default account changed; create the agent again.");
      const optInOff=chosenKey&&!(r.keyFallback[provider]&&r.fallback[provider]);
+     if(optInOff&&defaultStatus!=="ready")throw new SwitchRefusal("The default account requires authentication. Sign in or select another default account.");
      const targetId=optInOff?selected:chosen;
      const finalReason:Blocker|"sign-in"|"unverified"|"key"|null=optInOff?(defaultBlocker(evidence)??null):reason;
      if(accountFrom(r,targetId).loginToken)throw new SwitchRefusal("Account sign-in is still in progress.");

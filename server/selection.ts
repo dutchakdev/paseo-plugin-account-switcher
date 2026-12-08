@@ -66,9 +66,10 @@ export function launchOrder(input: { defaultId: string; accounts: readonly Selec
   if (input.keys && openForKeys(subs, snapshotOf, subModel, now)) {
     const keyAccounts = accounts.filter(isKey);
     const knownToAny = !!input.model && (known || keyAccounts.some(account => account.models?.includes(input.model!)));
-    candidates = keyAccounts
-      .filter(account => keyEligible(account) && (!input.model || !knownToAny || !account.models || account.models.includes(input.model)))
-      .map(account => account.id);
+    const fits = keyAccounts
+      .filter(account => keyEligible(account) && (!input.model || !knownToAny || !account.models || account.models.includes(input.model)));
+    // A verified key before one that could not be checked; registry order within each group.
+    candidates = [...fits.filter(account => account.authStatus === "ready"), ...fits.filter(account => account.authStatus !== "ready")].map(account => account.id);
   }
   return blocker(snapshotOf(defaultId), subModel, now) ? [...candidates, defaultId] : [defaultId, ...candidates];
 }

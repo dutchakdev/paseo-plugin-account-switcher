@@ -115,7 +115,13 @@ describe("API keys in the order", () => {
     const unknownKey = { id: "k-unk", authStatus: "unknown", loginToken: null, kind: "apiKey" as const, models: ["m-2"] };
     const loginKey = { id: "k-login", authStatus: "ready", loginToken: "tok", kind: "apiKey" as const, models: ["m-2"] };
     expect(launchOrder({ defaultId: "a", accounts: [ready("a"), errorKey, rejectedKey, unknownKey, loginKey, key("k-any", null), key("k-other", ["m-1"])],
-      usage: [snapshot("a", [window(100)], { models: ["m-2"] })], model: "m-2", now, keys: true })).toEqual(["k-err", "k-any", "a"]);
+      usage: [snapshot("a", [window(100)], { models: ["m-2"] })], model: "m-2", now, keys: true })).toEqual(["k-any", "k-err", "a"]);
+  });
+  it("tries verified keys before unverified ones, in registry order within each group", () => {
+    const err1 = { id: "k-err1", authStatus: "error", loginToken: null, kind: "apiKey" as const, models: null };
+    const err2 = { id: "k-err2", authStatus: "error", loginToken: null, kind: "apiKey" as const, models: null };
+    expect(launchOrder({ defaultId: "a", accounts: [ready("a"), err1, key("k-ok1", null), err2, key("k-ok2", null)],
+      usage: [snapshot("a", [window(100)])], model: null, now, keys: true })).toEqual(["k-ok1", "k-ok2", "k-err1", "k-err2", "a"]);
   });
   it("keeps subscription model detection independent of key model lists", () => {
     const input = { defaultId: "a", accounts: [ready("a"), key("k", ["m-2"])],

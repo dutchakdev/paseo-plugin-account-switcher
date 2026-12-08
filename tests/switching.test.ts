@@ -609,4 +609,17 @@ describe("API key fallback and returnTo bookkeeping",()=>{
    expect(log).toHaveBeenCalledTimes(1);
   }finally{log.mockRestore();}
  });
+
+ it("refuses to start on the default when opt-in was turned off during the key check and the default itself is not ready",async()=>{
+  const {store,a,k,binding,service}=await keyPool();
+  const checked:string[]=[];
+  const flip=service({checkAccount:async id=>{
+   checked.push(id);
+   if(id===k.id)await store.change(r=>{r.keyFallback.claude=false;});
+   return {authStatus:id===a.id?"needs_auth":"ready"};
+  }});
+  await expect(flip.bindNewAgent("agent-refused","claude")).rejects.toThrow("The default account requires authentication. Sign in or select another default account.");
+  expect(checked).toContain(a.id);
+  expect(await binding("agent-refused")).toBeUndefined();
+ });
 });

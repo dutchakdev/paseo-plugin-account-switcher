@@ -28,8 +28,13 @@ const sameSnapshot = (binding: StoredBinding, provider: Provider, expected: Expe
   && binding.pendingAccountId === expected.pendingAccountId
   && binding.returnTo === expected.returnTo;
 
+/** How long an agent is left alone after a return failed for a reason other than a refusal. */
+const FAILURE_BACKOFF_MS = 10 * 60_000;
+
 export class KeyReturn {
   private readonly active = new Set<string>();
+  /** When a return last failed unexpectedly, by agent. In memory, like `active`. */
+  private readonly failedAt = new Map<string, number>();
   private readonly now: () => number;
 
   constructor(private readonly deps: KeyReturnDependencies) {
@@ -48,7 +53,10 @@ export class KeyReturn {
     }
     if (!registry.integration.enabled) return;
     const claimed: Candidate[] = [];
+    const now = this.now();
+    for (const [id, at] of this.failedAt) if (now - at >= FAILURE_BACKOFF_MS) this.failedAt.delete(id);
     for (const binding of registry.bindings) {
+      if (this.failedAt.has(binding.agentId)) continue;
       if (agentId !== undefined && binding.agentId !== agentId) continue;
       if (binding.returnTo === null || !eligible(binding)) continue;
       if (!registry.integration.providers.includes(binding.provider)) continue;
@@ -144,6 +152,7 @@ export class KeyReturn {
         console.log(`Could not return agent ${snapshot.agentId} from API key: ${singleLine(error.message)}`);
       } else {
         console.error(`Could not return agent ${snapshot.agentId} from API key: ${errorMessage(error)}`);
+        this.failedAt.set(snapshot.agentId, this.now());
       }
       return;
     }

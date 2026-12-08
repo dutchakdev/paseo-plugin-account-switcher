@@ -255,6 +255,32 @@ describe("KeyReturn", () => {
     expect(logged).toContain("reload timed out");
     expect(logged).not.toContain("/Users/private/secret/file.ts");
     await keyReturn.check(paseo);
+    expect(switchTo).toHaveBeenCalledTimes(1);
+  });
+
+  it("backs off an agent for 10 minutes after an unexpected failure, but not after a refusal", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    let clock = NOW;
+    const registry = baseRegistry(), snapshots = [okSnapshot("a", 20)];
+    const switchTo = vi.fn<(...args: [PaseoApi, string, string, Pick<StoredBinding, "status" | "currentAccountId" | "launchAccountId" | "pendingAccountId" | "returnTo">]) => Promise<void>>(async () => {});
+    const keyReturn = new KeyReturn({
+      read: async () => registry, usage: async () => snapshots, current: async () => "k", model: async () => null,
+      switchTo, note: async () => {}, now: () => clock,
+    });
+    switchTo.mockRejectedValueOnce(new SwitchRefusal("busy"));
+    await keyReturn.check(paseo);
+    await keyReturn.check(paseo);
+    expect(switchTo).toHaveBeenCalledTimes(2);
+    switchTo.mockClear();
+    switchTo.mockRejectedValueOnce(new Error("reload timed out"));
+    await keyReturn.check(paseo);
+    await keyReturn.check(paseo);
+    clock += 9 * 60_000;
+    await keyReturn.check(paseo, "agent-1");
+    expect(switchTo).toHaveBeenCalledTimes(1);
+    clock += 61_000;
+    await keyReturn.check(paseo);
     expect(switchTo).toHaveBeenCalledTimes(2);
   });
 
