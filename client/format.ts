@@ -13,6 +13,11 @@ export function isKey(account: Pick<Account, "kind">): boolean {
   return account.kind === "apiKey";
 }
 
+export function switcherCandidates(state: AccountState, provider: Provider): Account[] {
+  const accounts = state.accounts.filter((account) => account.provider === provider);
+  return [...accounts.filter((account) => !isKey(account)), ...accounts.filter(isKey)];
+}
+
 export function spendLimitSentence(provider: Provider): string {
   return `Balance not available. Set a monthly spend limit in the ${SPEND_LIMITS[provider].console} to your monthly credits.`;
 }

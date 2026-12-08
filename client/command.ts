@@ -1,5 +1,5 @@
 import type { Account, AccountState, Provider, UsageSnapshot } from "../shared/contracts";
-import { agentModel, currentAccount, idleForSwitch, switchRisk } from "./format";
+import { agentModel, currentAccount, idleForSwitch, isKey, switchRisk } from "./format";
 import { accountAvailable } from "./login";
 
 export type AccountArgument = { kind: "open" } | { kind: "account"; account: Account } | { kind: "error"; message: string };
@@ -33,7 +33,7 @@ export type DefaultCommand = { id: string; title: string; provider: Provider; ac
 /** Command Center entries that make a signed-in account its provider's default. */
 export function defaultCommands(state: AccountState): DefaultCommand[] {
   return (["codex", "claude"] as const).flatMap((provider) => state.accounts
-    .filter((account) => account.provider === provider && accountAvailable(account) && state.defaults[provider] !== account.id)
+    .filter((account) => account.provider === provider && !isKey(account) && accountAvailable(account) && state.defaults[provider] !== account.id)
     .map((account) => ({ id: `default-${account.id}`, title: `Make “${account.label}” the ${shortName[provider]} default`, provider, accountId: account.id })));
 }
 

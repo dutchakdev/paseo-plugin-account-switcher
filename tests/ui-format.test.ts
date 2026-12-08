@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountStatus, currentAccount, currentAccountName, idleForSwitch, isKey, PAID_TAG, percent, quotaLevel, remainingPercent, resetCountdown, agentModel, SPEND_LIMITS, switchRisk, usageSummary } from "../client/format";
+import { accountStatus, currentAccount, currentAccountName, idleForSwitch, isKey, PAID_TAG, percent, quotaLevel, remainingPercent, resetCountdown, agentModel, SPEND_LIMITS, switcherCandidates, switchRisk, usageSummary } from "../client/format";
 import type { Account, AccountState, UsageSnapshot } from "../shared/contracts";
 
 describe("quota presentation", () => {
@@ -98,5 +98,30 @@ describe("API key presentation", () => {
     expect(accountStatus({ ...key, authStatus: "needs_auth" }, undefined)).toEqual({ text: "Key rejected", tone: "danger" });
     expect(accountStatus({ ...key, authStatus: "unknown" }, undefined)).toEqual({ text: "Key not verified", tone: "warning" });
     expect(accountStatus({ ...key, authStatus: "error" }, undefined)).toEqual({ text: "Key not verified", tone: "warning" });
+  });
+
+  it("orders switcher candidates with subscriptions first in registry order, then keys", () => {
+    const state: AccountState = {
+      accounts: [
+        { id: "system-claude", provider: "claude", kind: "subscription", source: "system", label: "System Claude", email: null, plan: null, authStatus: "ready", createdAt: "2026-12-08", login: null },
+        { ...key, id: "backup-key", keyHint: "…a1b2", label: "Backup" },
+        { id: "system-codex", provider: "codex", kind: "subscription", source: "system", label: "System Codex", email: null, plan: null, authStatus: "ready", createdAt: "2026-12-08", login: null },
+        { id: "work", provider: "claude", kind: "subscription", source: "managed", label: "Work", email: null, plan: null, authStatus: "ready", createdAt: "2026-12-08", login: null },
+        { ...key, id: "codex-key", provider: "codex", keyHint: "…c3d4", label: "Codex Backup" },
+      ],
+      bindings: [], defaults: { claude: null, codex: null }, fallback: { claude: true, codex: true }, autoFailover: { claude: false, codex: false }, keyFallback: { claude: false, codex: false },
+      integration: { enabled: true, error: null }, providers: { claude: { available: true, integrated: true }, codex: { available: true, integrated: true } },
+    };
+    expect(switcherCandidates(state, "claude").map((account) => account.id)).toEqual(["system-claude", "work", "backup-key"]);
+    expect(switcherCandidates(state, "codex").map((account) => account.id)).toEqual(["system-codex", "codex-key"]);
+
+    const withSecondKey: AccountState = {
+      ...state,
+      accounts: [
+        { ...key, id: "first-key", keyHint: "…1111", label: "First" },
+        ...state.accounts,
+      ],
+    };
+    expect(switcherCandidates(withSecondKey, "claude").map((account) => account.id)).toEqual(["system-claude", "work", "first-key", "backup-key"]);
   });
 });

@@ -51,6 +51,19 @@ describe("Command Center defaults", () => {
     ]);
     expect(items[0]).toMatchObject({ id: "default-cli", provider: "codex", accountId: "cli" });
   });
+
+  it("skips API key accounts because a key cannot be the default", () => {
+    const stateWithKey = state([
+      ...accounts,
+      account("backup-key", "Backup", "claude", { kind: "apiKey", keyHint: "…a1b2", plan: "API key" }),
+      account("codex-key", "Codex Key", "codex", { kind: "apiKey", keyHint: "…c3d4", plan: "API key" }),
+    ]);
+    const items = defaultCommands(stateWithKey);
+    expect(items.some((command) => command.accountId === "backup-key")).toBe(false);
+    expect(items.some((command) => command.accountId === "codex-key")).toBe(false);
+    expect(items.some((command) => command.accountId === "work")).toBe(true);
+    expect(items.some((command) => command.accountId === "claude")).toBe(true);
+  });
 });
 
 describe("/account on an agent", () => {
