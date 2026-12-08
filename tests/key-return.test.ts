@@ -235,4 +235,49 @@ describe("KeyReturn", () => {
     expect(note).toHaveBeenCalledWith(paseo, "agent-1", { kind: "returned", from: "Backup", to: "Work", reason: null });
     expect(note).toHaveBeenCalledWith(paseo, "agent-2", { kind: "returned", from: "Backup", to: "Personal", reason: null });
   });
+
+  it("skips switchTo when the binding changes before switching", async () => {
+    const clearedReturnTo = setup();
+    clearedReturnTo.read
+      .mockResolvedValueOnce(clearedReturnTo.registry)
+      .mockResolvedValueOnce({ ...clearedReturnTo.registry, bindings: [binding({ agentId: "agent-1", returnTo: null })] });
+    await clearedReturnTo.keyReturn.check(paseo);
+    expect(clearedReturnTo.switchTo).not.toHaveBeenCalled();
+    expect(clearedReturnTo.note).not.toHaveBeenCalled();
+
+    const movedAccount = setup();
+    movedAccount.read
+      .mockResolvedValueOnce(movedAccount.registry)
+      .mockResolvedValueOnce({ ...movedAccount.registry, bindings: [binding({ agentId: "agent-1", currentAccountId: "b", returnTo: "a" })] });
+    await movedAccount.keyReturn.check(paseo);
+    expect(movedAccount.switchTo).not.toHaveBeenCalled();
+    expect(movedAccount.note).not.toHaveBeenCalled();
+
+    const startedSwitching = setup();
+    startedSwitching.read
+      .mockResolvedValueOnce(startedSwitching.registry)
+      .mockResolvedValueOnce({ ...startedSwitching.registry, bindings: [binding({ agentId: "agent-1", status: "switching" })] });
+    await startedSwitching.keyReturn.check(paseo);
+    expect(startedSwitching.switchTo).not.toHaveBeenCalled();
+    expect(startedSwitching.note).not.toHaveBeenCalled();
+  });
+
+  it("logs without paths, skips, and releases the claim when re-reading the binding fails", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { registry, keyReturn, read, switchTo, note } = setup();
+    const failure = new Error("registry unreadable");
+    failure.stack = "Error: registry unreadable\n    at /Users/private/secret/store.ts:12:3";
+    read.mockResolvedValueOnce(registry).mockRejectedValueOnce(failure);
+    await keyReturn.check(paseo);
+    expect(switchTo).not.toHaveBeenCalled();
+    expect(note).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(err.mock.calls[0]).toHaveLength(1);
+    const logged = String(err.mock.calls[0]?.[0]);
+    expect(logged).toContain("agent-1");
+    expect(logged).toContain("registry unreadable");
+    expect(logged).not.toContain("/Users/private/secret/store.ts");
+    await keyReturn.check(paseo);
+    expect(switchTo).toHaveBeenCalledTimes(1);
+  });
 });

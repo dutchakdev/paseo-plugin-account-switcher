@@ -81,6 +81,16 @@ export class KeyReturn {
     if (!targetId) return;
     const target = accounts.find(a => a.id === targetId);
     if (!target) return;
+    let latest: Registry;
+    try {
+      latest = await this.deps.read();
+    } catch (error) {
+      console.error(`Could not re-read accounts for agent ${binding.agentId}: ${errorMessage(error)}`);
+      return;
+    }
+    if (!latest.integration.enabled || !latest.integration.providers.includes(binding.provider)) return;
+    const current = latest.bindings.find(b => b.agentId === binding.agentId);
+    if (!current || current.provider !== binding.provider || current.status !== "ready" || current.currentAccountId !== binding.currentAccountId || current.returnTo === null || current.returnTo !== binding.returnTo) return;
     try {
       await this.deps.switchTo(paseo, binding.agentId, target.id);
     } catch (error) {
