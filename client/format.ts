@@ -2,6 +2,21 @@ import type { Account, AccountState, Provider, UsageSnapshot, UsageWindow } from
 
 export const providerName: Record<Provider, string> = { claude: "Claude", codex: "Codex · ChatGPT" };
 
+export const PAID_TAG = "API key · paid per token";
+
+export const SPEND_LIMITS: Record<Provider, { console: string; url: string }> = {
+  claude: { console: "Claude Console", url: "https://platform.claude.com/spending/spend-limits" },
+  codex: { console: "OpenAI Platform", url: "https://platform.openai.com/settings/organization/limits" },
+};
+
+export function isKey(account: Pick<Account, "kind">): boolean {
+  return account.kind === "apiKey";
+}
+
+export function spendLimitSentence(provider: Provider): string {
+  return `Balance not available. Set a monthly spend limit in the ${SPEND_LIMITS[provider].console} to your monthly credits.`;
+}
+
 export function supportedProvider(value: string): Provider | null {
   const name = value.split("/")[0];
   return name === "claude" || name === "codex" ? name : null;
@@ -152,6 +167,11 @@ export function freshness(snapshot: UsageSnapshot | undefined, now = Date.now())
 }
 
 export function accountStatus(account: Account, snapshot: UsageSnapshot | undefined): { text: string; tone: Tone } {
+  if (isKey(account)) {
+    if (account.authStatus === "ready") return { text: "Key valid", tone: "success" };
+    if (account.authStatus === "needs_auth") return { text: "Key rejected", tone: "danger" };
+    return { text: "Key not verified", tone: "warning" };
+  }
   if (account.login) return { text: "sign-in in progress", tone: "warning" };
   if (account.authStatus === "ready" && snapshot?.status === "needs_auth") return { text: "limits require sign-in", tone: "warning" };
   return {

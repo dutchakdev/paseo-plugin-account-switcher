@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { currentAccount, currentAccountName, idleForSwitch, percent, quotaLevel, remainingPercent, resetCountdown, agentModel, switchRisk, usageSummary } from "../client/format";
-import type { AccountState, UsageSnapshot } from "../shared/contracts";
+import { accountStatus, currentAccount, currentAccountName, idleForSwitch, isKey, PAID_TAG, percent, quotaLevel, remainingPercent, resetCountdown, agentModel, SPEND_LIMITS, switchRisk, usageSummary } from "../client/format";
+import type { Account, AccountState, UsageSnapshot } from "../shared/contracts";
 
 describe("quota presentation", () => {
   it("keeps a missing measurement distinct from unused quota", () => {
@@ -74,5 +74,29 @@ describe("switch warnings", () => {
     expect(agentModel({ provider: "codex/gpt-6-astra", model: null })).toBe("gpt-6-astra");
     expect(agentModel({ provider: "codex", model: null })).toBeNull();
     expect(agentModel(null)).toBeNull();
+  });
+});
+
+describe("API key presentation", () => {
+  const key: Account = {
+    id: "key-1", provider: "claude", kind: "apiKey", keyHint: "…a1b2", source: "managed", label: "Backup",
+    email: null, plan: "API key", authStatus: "ready", createdAt: "2026-12-08", login: null,
+  };
+
+  it("exports the paid tag, kind guard and verified console spend-limit links", () => {
+    expect(PAID_TAG).toBe("API key · paid per token");
+    expect(isKey(key)).toBe(true);
+    expect(isKey({ kind: "subscription" })).toBe(false);
+    expect(SPEND_LIMITS).toEqual({
+      claude: { console: "Claude Console", url: "https://platform.claude.com/spending/spend-limits" },
+      codex: { console: "OpenAI Platform", url: "https://platform.openai.com/settings/organization/limits" },
+    });
+  });
+
+  it("describes a key's state in key terms", () => {
+    expect(accountStatus({ ...key, authStatus: "ready" }, undefined)).toEqual({ text: "Key valid", tone: "success" });
+    expect(accountStatus({ ...key, authStatus: "needs_auth" }, undefined)).toEqual({ text: "Key rejected", tone: "danger" });
+    expect(accountStatus({ ...key, authStatus: "unknown" }, undefined)).toEqual({ text: "Key not verified", tone: "warning" });
+    expect(accountStatus({ ...key, authStatus: "error" }, undefined)).toEqual({ text: "Key not verified", tone: "warning" });
   });
 });
