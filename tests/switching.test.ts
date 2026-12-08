@@ -549,4 +549,49 @@ describe("API key fallback and returnTo bookkeeping",()=>{
   await expect(busy.switchTo("agent-1",k2.id)).rejects.toThrow("Wait for the agent to finish its response.");
   expect(await binding("agent-1")).toMatchObject({currentAccountId:k.id,pendingAccountId:null,status:"ready",returnTo:a.id});
  });
+
+ it("refuses switchTo with expected when the owner prepared a manual choice or moved the agent",async()=>{
+  const {a,b,k,binding,service}=await keyPool();
+  const svc=service();
+  await svc.prepare("agent-1",a.id);
+  await svc.apply("agent-1",a.id);
+  await svc.switchTo("agent-1",k.id);
+  const snapshot=(await binding("agent-1"))!;
+  const expected={status:snapshot.status,currentAccountId:snapshot.currentAccountId,launchAccountId:snapshot.launchAccountId,pendingAccountId:snapshot.pendingAccountId,returnTo:snapshot.returnTo};
+
+  // Owner prepares a manual choice after the snapshot was taken.
+  await svc.prepare("agent-1",b.id);
+  await expect(svc.switchTo("agent-1",a.id,expected)).rejects.toThrow("The agent's account changed; nothing was moved.");
+  await expect(svc.switchTo("agent-1",a.id,expected)).rejects.toBeInstanceOf(SwitchRefusal);
+  expect(await binding("agent-1")).toMatchObject({currentAccountId:k.id,pendingAccountId:b.id,status:"ready",returnTo:a.id});
+
+  // Owner applies the manual move to b after the snapshot was taken.
+  await svc.apply("agent-1",b.id);
+  await expect(svc.switchTo("agent-1",a.id,expected)).rejects.toThrow("The agent's account changed; nothing was moved.");
+  expect(await binding("agent-1")).toMatchObject({currentAccountId:b.id,pendingAccountId:null,status:"ready",returnTo:null});
+ });
+
+ it("binds a new agent to the default with returnTo null when key opt-in is turned off during the key check",async()=>{
+  const {store,a,k,binding,service}=await keyPool();
+  const log=vi.spyOn(console,"log").mockImplementation(()=>{});
+  try{
+   const flipKeyFallback=service({checkAccount:async id=>{
+    if(id===k.id)await store.change(r=>{r.keyFallback.claude=false;});
+    return {authStatus:"ready"};
+   }});
+   await expect(flipKeyFallback.bindNewAgent("agent-opt-off","claude")).resolves.toEqual({accountId:a.id,defaultId:a.id,reason:"exhausted"});
+   expect(await binding("agent-opt-off")).toMatchObject({launchAccountId:a.id,returnTo:null});
+   expect(log).toHaveBeenCalledTimes(1);
+
+   log.mockClear();
+   await store.change(r=>{r.keyFallback.claude=true;});
+   const flipFallback=service({checkAccount:async id=>{
+    if(id===k.id)await store.change(r=>{r.fallback.claude=false;});
+    return {authStatus:"ready"};
+   }});
+   await expect(flipFallback.bindNewAgent("agent-fb-off","claude")).resolves.toEqual({accountId:a.id,defaultId:a.id,reason:"exhausted"});
+   expect(await binding("agent-fb-off")).toMatchObject({launchAccountId:a.id,returnTo:null});
+   expect(log).toHaveBeenCalledTimes(1);
+  }finally{log.mockRestore();}
+ });
 });

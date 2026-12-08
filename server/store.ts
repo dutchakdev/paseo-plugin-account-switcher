@@ -81,10 +81,11 @@ export class AccountStore {
  async remove(id:string,beforeRemove?:(account:StoredAccount,registry:Registry)=>Promise<void>):Promise<void> {
    await this.change(async state=>{const account=accountFrom(state,id);if(account.source==="system")throw new Error("The current CLI account cannot be removed.");if(state.bindings.some(b=>[b.currentAccountId,b.pendingAccountId,b.launchAccountId].includes(id))||Object.values(state.defaults).includes(id))throw new Error("The account is used by an agent or selected as the default.");await beforeRemove?.(account,state);state.accounts=state.accounts.filter(a=>a.id!==id);});
  }
- async prepare(agentId:string,provider:Provider,accountId:string|null):Promise<StoredBinding> {
+ async prepare(agentId:string,provider:Provider,accountId:string|null,guard?:(binding:StoredBinding|undefined)=>void):Promise<StoredBinding> {
    return this.change(state=>{
      if(accountId&&accountFrom(state,accountId).provider!==provider)throw new Error("The account belongs to another provider.");
      let binding=state.bindings.find(b=>b.agentId===agentId);
+     guard?.(binding);
      if(binding?.status==="switching")throw new Error("An account switch is already in progress.");
      // Paseo 0.19 can retain the same agent ID while changing the provider. The new
      // launch uses the system CLI if the only binding belongs to the previous provider.

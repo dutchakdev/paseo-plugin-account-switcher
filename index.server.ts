@@ -33,7 +33,7 @@ export default function contribute(server:PluginServerContext){
   usage:()=>controller.usage.list(),
   current:(paseo,id,provider,registry)=>controller.accountOf(paseo,id,provider,registry),
   model:async(paseo,id)=>{const snapshot=await paseo.agents.ref(id).refresh().catch(()=>null);return snapshot?.agent.runtimeInfo?.model||snapshot?.agent.model||null;},
-  switchTo:async(paseo,id,acc)=>{await controller.ensureRuntime(paseo);await controller.switcher(paseo).switchTo(id,acc);},
+  switchTo:async(paseo,id,acc,expected)=>{await controller.ensureRuntime(paseo);await controller.switcher(paseo).switchTo(id,acc,expected);},
   note:appendAccountNote,
  });
  const removeReading=controller.onReading(()=>{if(latestPaseo)void keyReturn.check(latestPaseo).catch(logReturnError);});
@@ -87,7 +87,7 @@ export default function contribute(server:PluginServerContext){
  // and has no pending permission, and the launch receipt. The row, not a separate note, tells the outcome, and a failure
  // is shown there before it is rethrown: a refusal by its message, anything else as SWITCH_FAILED, its detail logged.
  // "Continue." follows unless the row says the switch does not resume the agent.
- const switchOver=async(paseo:PaseoApi,agentId:string,row:FailoverRow,toId:string,done:"switched"|"auto")=>{
+ const switchOver=async(paseo:PaseoApi,agentId:string,row:FailoverRow,toId:string,done:"switched"|"auto",provider?:rpc.Provider)=>{
   // Claimed before any await. A second switch would only be refused by the service, and its row would cover the first one's.
   if(switching.has(agentId))throw new SwitchRefusal("An account switch is already in progress.");
   switching.add(agentId);
@@ -95,6 +95,13 @@ export default function contribute(server:PluginServerContext){
    await appendFailoverRow(paseo,agentId,{...row,state:"switching",error:null});
    try{
     await controller.ensureRuntime(paseo);
+    if(done==="auto"&&row.toPaid&&provider){
+     const current=await controller.store.read();
+     if(!(current.keyFallback[provider]&&current.fallback[provider]&&current.autoFailover[provider])){
+      await appendFailoverRow(paseo,agentId,{...row,state:"failed",error:"Continue on an API key is off."});
+      return;
+     }
+    }
     // One step: a refusal before the switch starts leaves no selection the user never made.
     await controller.switcher(paseo).switchTo(agentId,toId);
    }catch(error){
@@ -233,7 +240,7 @@ export default function contribute(server:PluginServerContext){
     // The switch reloads the agent and waits for its launch, longer than Paseo waits for a hook; the row reports it.
     // A completed turn may have finished its work, so that switch does not ask the agent to continue.
     // switchOver logged any failure but a refusal already.
-    void switchOver(paseo,agent.id,completed?{...row,resumes:false}:row,row.toId,"auto").catch(error=>{if(error instanceof SwitchRefusal)console.error(`Could not switch agent ${agent.id} automatically: ${error.message}`);});
+    void switchOver(paseo,agent.id,completed?{...row,resumes:false}:row,row.toId,"auto",provider).catch(error=>{if(error instanceof SwitchRefusal)console.error(`Could not switch agent ${agent.id} automatically: ${error.message}`);});
     return;
    }
    // Recorded before the await, so a turn reported meanwhile finds it.

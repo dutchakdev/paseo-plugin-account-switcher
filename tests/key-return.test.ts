@@ -97,7 +97,7 @@ function setup(overrides: { registry?: Registry; snapshots?: UsageSnapshot[] } =
     async (_paseo, agentId, provider, state) => state.bindings.find(b => b.agentId === agentId && b.provider === provider)?.currentAccountId ?? null,
   );
   const model = vi.fn<(...args: [PaseoApi, string]) => Promise<string | null>>(async () => null);
-  const switchTo = vi.fn<(...args: [PaseoApi, string, string]) => Promise<void>>(async () => {});
+  const switchTo = vi.fn<(...args: [PaseoApi, string, string, Pick<StoredBinding, "status" | "currentAccountId" | "launchAccountId" | "pendingAccountId" | "returnTo">]) => Promise<void>>(async () => {});
   const note = vi.fn(async () => {});
   const keyReturn = new KeyReturn({ read, usage, current, model, switchTo, note, now: () => NOW });
   return { registry, snapshots, read, usage, current, model, switchTo, note, keyReturn };
@@ -109,7 +109,13 @@ describe("KeyReturn", () => {
   it("moves an agent from a key back to the subscription it left once a reading shows room", async () => {
     const { keyReturn, switchTo, note } = setup();
     await keyReturn.check(paseo);
-    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a");
+    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a", {
+      status: "ready",
+      currentAccountId: "k",
+      launchAccountId: "k",
+      pendingAccountId: null,
+      returnTo: "a",
+    });
     expect(note).toHaveBeenCalledWith(paseo, "agent-1", { kind: "returned", from: "Backup", to: "Work", reason: null });
   });
 
@@ -137,7 +143,7 @@ describe("KeyReturn", () => {
     });
     await keyReturn.check(paseo);
     expect(current).toHaveBeenCalledWith(paseo, "agent-1", "claude", registry);
-    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a");
+    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a", { status: "ready", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, returnTo: "a" });
     expect(note).toHaveBeenCalledWith(paseo, "agent-1", { kind: "returned", from: "Backup", to: "Work", reason: null });
   });
 
@@ -155,7 +161,7 @@ describe("KeyReturn", () => {
     const { registry, keyReturn, switchTo, note } = setup();
     registry.bindings = [binding({ agentId: "agent-1", status: "error", currentAccountId: "k", launchAccountId: "k", pendingAccountId: "a", returnTo: "a", error: "The account switch failed. The previous account was restored." })];
     await keyReturn.check(paseo);
-    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a");
+    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a", { status: "error", currentAccountId: "k", launchAccountId: "k", pendingAccountId: "a", returnTo: "a" });
     expect(note).toHaveBeenCalledWith(paseo, "agent-1", { kind: "returned", from: "Backup", to: "Work", reason: null });
   });
 
@@ -176,7 +182,7 @@ describe("KeyReturn", () => {
     registry.bindings = [binding({ agentId: "agent-1" }), binding({ agentId: "agent-2" })];
     await keyReturn.check(paseo, "agent-1");
     expect(switchTo).toHaveBeenCalledTimes(1);
-    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a");
+    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a", { status: "ready", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, returnTo: "a" });
   });
 
   it("skips when no subscription has a usable reading with room", async () => {
@@ -206,10 +212,10 @@ describe("KeyReturn", () => {
     const gate = deferred();
     switchTo.mockImplementationOnce(async () => gate.promise);
     const first = keyReturn.check(paseo, "agent-1");
-    await vi.waitFor(() => expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a"));
+    await vi.waitFor(() => expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a", { status: "ready", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, returnTo: "a" }));
     await keyReturn.check(paseo);
     expect(switchTo).toHaveBeenCalledTimes(2);
-    expect(switchTo).toHaveBeenLastCalledWith(paseo, "agent-2", "a");
+    expect(switchTo).toHaveBeenLastCalledWith(paseo, "agent-2", "a", { status: "ready", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, returnTo: "a" });
     expect(note).toHaveBeenCalledTimes(1);
     expect(note).toHaveBeenCalledWith(paseo, "agent-2", { kind: "returned", from: "Backup", to: "Work", reason: null });
     gate.resolve();
@@ -266,8 +272,8 @@ describe("KeyReturn", () => {
     });
     await keyReturn.check(paseo);
     expect(usage).toHaveBeenCalledTimes(1);
-    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a");
-    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-2", "b");
+    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a", { status: "ready", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, returnTo: "a" });
+    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-2", "b", { status: "ready", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, returnTo: "a" });
     expect(note).toHaveBeenCalledWith(paseo, "agent-1", { kind: "returned", from: "Backup", to: "Work", reason: null });
     expect(note).toHaveBeenCalledWith(paseo, "agent-2", { kind: "returned", from: "Backup", to: "Personal", reason: null });
   });

@@ -3,25 +3,24 @@ import type { AccountNote } from "../shared/timeline";
 import type { PaseoApi } from "./paseo-api";
 import { returnTarget } from "./selection";
 import type { Registry, StoredAccount, StoredBinding } from "./store";
-import { SwitchRefusal } from "./switching";
+import { SwitchRefusal, type ExpectedBinding } from "./switching";
 
 export interface KeyReturnDependencies {
   read(): Promise<Registry>;
   usage(): Promise<UsageSnapshot[]>;
   current(paseo: PaseoApi, agentId: string, provider: Provider, registry: Registry): Promise<string | null>;
   model(paseo: PaseoApi, agentId: string): Promise<string | null>;
-  switchTo(paseo: PaseoApi, agentId: string, accountId: string): Promise<void>;
+  switchTo(paseo: PaseoApi, agentId: string, accountId: string, expected: ExpectedBinding): Promise<void>;
   note(paseo: PaseoApi, agentId: string, note: AccountNote): Promise<void>;
   now?(): number;
 }
 
 type Candidate = { binding: StoredBinding; keyAccount: StoredAccount };
-type BindingSnapshot = Pick<StoredBinding, "status" | "currentAccountId" | "launchAccountId" | "pendingAccountId" | "returnTo">;
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const singleLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const eligible = (binding: StoredBinding) => (binding.status === "ready" && binding.pendingAccountId === null) || binding.status === "error";
-const sameSnapshot = (binding: StoredBinding, provider: Provider, expected: BindingSnapshot) =>
+const sameSnapshot = (binding: StoredBinding, provider: Provider, expected: ExpectedBinding) =>
   binding.provider === provider
   && binding.status === expected.status
   && binding.currentAccountId === expected.currentAccountId
@@ -101,7 +100,7 @@ export class KeyReturn {
     if ((snapshot.currentAccountId ?? snapshot.launchAccountId) !== keyAccount.id) return;
     const confirmedKey = afterConfirm.accounts.find(a => a.id === keyAccount.id && a.provider === snapshot.provider && a.kind === "apiKey");
     if (!confirmedKey) return;
-    const expected: BindingSnapshot = {
+    const expected: ExpectedBinding = {
       status: snapshot.status,
       currentAccountId: snapshot.currentAccountId,
       launchAccountId: snapshot.launchAccountId,
@@ -132,7 +131,7 @@ export class KeyReturn {
     const current = latest.bindings.find(b => b.agentId === snapshot.agentId);
     if (!current || !sameSnapshot(current, snapshot.provider, expected)) return;
     try {
-      await this.deps.switchTo(paseo, snapshot.agentId, target.id);
+      await this.deps.switchTo(paseo, snapshot.agentId, target.id, expected);
     } catch (error) {
       if (error instanceof SwitchRefusal) {
         console.log(`Could not return agent ${snapshot.agentId} from API key: ${singleLine(error.message)}`);

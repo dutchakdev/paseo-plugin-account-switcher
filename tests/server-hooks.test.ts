@@ -10,7 +10,7 @@ const controller = vi.hoisted(() => {
   const apply = vi.fn(async (agentId: string, _accountId?: string): Promise<unknown> => ({ agentId, provider: "codex", currentAccountId: "second" }));
   const prepare = vi.fn(async (agentId: string, accountId: string | null): Promise<unknown> => ({ agentId, provider: "codex", currentAccountId: "work", pendingAccountId: accountId }));
   // The service's one-step switch for the failover row: select, then apply.
-  const switchTo = vi.fn(async (agentId: string, accountId: string): Promise<unknown> => { await prepare(agentId, accountId); return apply(agentId, accountId); });
+  const switchTo = vi.fn(async (agentId: string, accountId: string, _expected?: unknown): Promise<unknown> => { await prepare(agentId, accountId); return apply(agentId, accountId); });
   const registry = {
     accounts: [{ id: "system-codex", label: "Current CLI · Codex", kind: "subscription" as "subscription" | "apiKey", source: "system", provider: "codex", home: "/home/me/.codex", authStatus: "ready", loginToken: null, models: null as string[] | null }, { id: "work", label: "Work", kind: "subscription" as "subscription" | "apiKey", source: "managed", provider: "codex", home: "/profiles/work", authStatus: "ready", loginToken: null, models: null as string[] | null }, { id: "second", label: "Second", kind: "subscription" as "subscription" | "apiKey", source: "managed", provider: "codex", home: "/profiles/second", authStatus: "ready", loginToken: null, models: null as string[] | null }],
     bindings: [{ agentId: "agent-1", provider: "codex", currentAccountId: "work", launchAccountId: "work" }] as { agentId: string; provider: string; currentAccountId: string | null; launchAccountId: string | null; pendingAccountId?: string | null; status?: string; returnTo?: string | null }[],
@@ -767,6 +767,19 @@ describe("API key failover and return", () => {
     expect(controller.switchTo).toHaveBeenCalledWith("agent-1", "k");
     await vi.waitFor(() => expect(sent).toEqual([{ agentId: "agent-1", text: "Continue." }]));
   });
+  it("aborts automatic failover onto a key when opt-in is turned off before switchTo", async () => {
+    controller.registry.keyFallback.codex = true;
+    controller.registry.autoFailover.codex = true;
+    controller.instance.ensureRuntime.mockImplementationOnce(async () => {
+      controller.registry.keyFallback.codex = false;
+    });
+    const { on } = startAll(), { appended, sent, paseo } = paseoRecorder();
+    await on.get("agent.turn_ended")!(ended(), { paseo });
+    await vi.waitFor(() => expect(rows(appended).at(-1)?.data.state).toBe("failed"));
+    expect(rows(appended).at(-1).data).toMatchObject({ state: "failed", toId: "k", toPaid: true, error: "Continue on an API key is off." });
+    expect(controller.switchTo).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
+  });
   it("exempts switching onto a key from the hourly automatic failover cap", async () => {
     controller.registry.keyFallback.codex = true;
     controller.registry.autoFailover.codex = true;
@@ -868,7 +881,7 @@ describe("API key failover and return", () => {
     cached(reading("work", 20), reading("second", 100), reading("system-codex", 100));
     const { on, cleanup } = startAll(), { appended, sent, paseo } = paseoRecorder({ runtimeInfo: { model: "gpt-5" } });
     await on.get("agent.turn_ended")!(ended({ kind: "completed" }), { paseo });
-    await vi.waitFor(() => expect(controller.switchTo).toHaveBeenCalledWith("agent-1", "work"));
+    await vi.waitFor(() => expect(controller.switchTo).toHaveBeenCalledWith("agent-1", "work", { status: "ready", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, returnTo: "work" }));
     await vi.waitFor(() => expect(appended).toHaveLength(1));
     expect(appended[0]).toMatchObject({ agentId: "agent-1", item: { kind: "account-note", data: { kind: "returned", from: "PayG", to: "Work", reason: null } } });
     expect(noteText(appended[0].item.data)).toBe("Back on Work: its limit reset.");
@@ -881,7 +894,7 @@ describe("API key failover and return", () => {
     cached(reading("work", 20), reading("second", 100), reading("system-codex", 100));
     const { on, cleanup } = startAll(), { appended, sent, paseo } = paseoRecorder({ runtimeInfo: { model: "gpt-5" } });
     await on.get("agent.turn_ended")!(ended({ kind: "completed" }), { paseo });
-    await vi.waitFor(() => expect(controller.switchTo).toHaveBeenCalledWith("agent-1", "work"));
+    await vi.waitFor(() => expect(controller.switchTo).toHaveBeenCalledWith("agent-1", "work", { status: "ready", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, returnTo: "work" }));
     await vi.waitFor(() => expect(appended).toHaveLength(1));
     expect(sent).toEqual([]);
     await cleanup();
