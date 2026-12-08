@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountStatus, currentAccount, currentAccountName, idleForSwitch, isKey, PAID_TAG, percent, quotaLevel, remainingPercent, resetCountdown, agentModel, SPEND_LIMITS, switcherCandidates, switchRisk, usageSummary } from "../client/format";
+import { accountStatus, PAID_SHORT, switcherDetail, currentAccount, currentAccountName, idleForSwitch, isKey, PAID_TAG, percent, quotaLevel, remainingPercent, resetCountdown, agentModel, SPEND_LIMITS, switcherCandidates, switchRisk, usageSummary } from "../client/format";
 import type { Account, AccountState, UsageSnapshot } from "../shared/contracts";
 
 describe("quota presentation", () => {
@@ -123,5 +123,13 @@ describe("API key presentation", () => {
       ],
     };
     expect(switcherCandidates(withSecondKey, "claude").map((account) => account.id)).toEqual(["system-claude", "work", "first-key", "backup-key"]);
+  });
+});
+
+describe("switcher candidate detail", () => {
+  const key = { id: "k", provider: "claude", kind: "apiKey", source: "managed", label: "Backup", email: null, plan: null, authStatus: "ready", createdAt: "2026-11-06" } as never;
+  it("shows a key as paid and never as usage", () => {
+    expect(switcherDetail(key, undefined, true, 0)).toBe(PAID_TAG);
+    expect(switcherDetail(key, undefined, true, 0)).toContain(PAID_SHORT);
   });
 });

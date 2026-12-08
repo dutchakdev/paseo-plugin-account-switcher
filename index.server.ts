@@ -40,6 +40,7 @@ export default function contribute(server:PluginServerContext){
  // Notes are best effort: a failure while preparing one is logged and never changes the switch or the agent's creation.
  const note=async(agentId:string,make:()=>Promise<AccountNote|null>)=>{try{return await make();}catch(error){console.error(`Could not prepare the account note for agent ${agentId}: ${error instanceof Error?error.message:String(error)}`);return null;}};
  const labelOf=(state:Awaited<ReturnType<typeof controller.store.read>>,id:string|null|undefined)=>id?state.accounts.find(a=>a.id===id)?.label??null:null;
+ const paidOf=(state:Awaited<ReturnType<typeof controller.store.read>>,id:string|null|undefined):{toPaid?:true}=>id&&state.accounts.find(a=>a.id===id)?.kind==="apiKey"?{toPaid:true}:{};
  // A new agent's note waits for `agent.created`: its timeline does not exist yet during session_open.
  // An agent whose creation fails never gets that event, so entries expire.
  const startNotes=new Map<string,{note:AccountNote;at:number}>();
@@ -71,7 +72,7 @@ export default function contribute(server:PluginServerContext){
     const state=await controller.store.read();
     const fromId=before?await controller.accountOf(paseo,agentId,binding.provider,before):null;
     const label=labelOf(state,to);
-    return label?{kind:"switched",from:labelOf(state,fromId),to:label,reason:null}:null;
+    return label?{kind:"switched",from:labelOf(state,fromId),to:label,reason:null,...paidOf(state,to)}:null;
    });
    if(switched)void appendAccountNote(paseo,agentId,switched);
   }
@@ -176,7 +177,7 @@ export default function contribute(server:PluginServerContext){
    if(importing&&requested&&!bound)throw new SwitchRefusal("This imported session already has an account binding. Switch it from the composer.");
    const reason=bound?.reason;
    if(bound&&reason){
-    const started=await note(request.agentId,async()=>{const state=await controller.store.read(),to=labelOf(state,bound.accountId);return to?{kind:"started",from:labelOf(state,bound.defaultId),to,reason}:null;});
+    const started=await note(request.agentId,async()=>{const state=await controller.store.read(),to=labelOf(state,bound.accountId);return to?{kind:"started",from:labelOf(state,bound.defaultId),to,reason,...paidOf(state,bound.accountId)}:null;});
     const now=Date.now();
     for(const [id,entry] of startNotes)if(now-entry.at>NOTE_TTL)startNotes.delete(id);
     if(started)startNotes.set(request.agentId,{note:started,at:now});

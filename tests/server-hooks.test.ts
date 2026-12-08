@@ -249,6 +249,23 @@ describe("account notes in the timeline", () => {
     await on.get("agent.created")!({ agent: { id: "agent-1" } }, { paseo });
     expect(appended).toEqual([]);
   });
+  it("tags a switch onto an API key and a start on a requested key as paid", async () => {
+    const saved = structuredClone(controller.registry.accounts);
+    controller.registry.accounts.push({ id: "key-1", label: "PayG", kind: "apiKey", source: "managed", provider: "codex", home: "/profiles/key-1", authStatus: "ready", loginToken: null, models: null });
+    try {
+      controller.apply.mockImplementationOnce(async (agentId: string) => ({ agentId, provider: "codex", currentAccountId: "key-1" }));
+      const first = startAll(), a = paseoRecorder();
+      await first.handlers.get("switch.apply")!({ agentId: "agent-1" }, { paseo: a.paseo });
+      await vi.waitFor(() => expect(a.appended).toHaveLength(1));
+      expect(a.appended[0].item.data).toEqual({ kind: "switched", from: "Work", to: "PayG", reason: null, toPaid: true });
+      const { before, on } = startAll(), { appended, paseo } = paseoRecorder();
+      controller.bindNewAgent.mockResolvedValueOnce({ accountId: "key-1", defaultId: "work", reason: "requested" });
+      await before.get("agent.session_open")!({ request: opening({}) }, { paseo });
+      await on.get("agent.created")!({ agent: { id: "agent-1" } }, { paseo });
+      await vi.waitFor(() => expect(appended).toHaveLength(1));
+      expect(appended[0].item.data).toMatchObject({ kind: "started", to: "PayG", reason: "requested", toPaid: true });
+    } finally { controller.registry.accounts = saved; }
+  });
   it("records an applied switch with the account it left", async () => {
     const { handlers } = startAll(), { appended, paseo } = paseoRecorder();
     await handlers.get("switch.apply")!({ agentId: "agent-1" }, { paseo });

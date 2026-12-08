@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { PAID_TAG } from "../client/format";
 import { defaultCommands, resolveAccountArgument, runAccountCommand, type AccountCommandDependencies } from "../client/command";
 import type { Account, AccountState } from "../shared/contracts";
 
@@ -40,6 +41,23 @@ describe("/account arguments", () => {
   it("refuses an account that is not signed in", () => {
     expect(resolveAccountArgument(state([account("w", "Waiting", "codex", { authStatus: "needs_auth" })]), "codex", "waiting"))
       .toEqual({ kind: "error", message: "“Waiting” needs sign-in. Check it in Accounts." });
+  });
+});
+
+describe("/account names paid accounts as paid", () => {
+  const key = account("backup-key", "Backup", "codex", { kind: "apiKey", keyHint: "…a1b2", plan: "API key" });
+  const withKey = state([...accounts, key]);
+  it("tags a key in the list of accounts when the name matches nothing", () => {
+    const result = resolveAccountArgument(withKey, "codex", "nope");
+    expect(result).toMatchObject({ kind: "error" });
+    expect((result as { message: string }).message).toContain(`Backup (${PAID_TAG})`);
+    expect((result as { message: string }).message).toContain("Second,");
+  });
+  it("tags keys among several matches", () => {
+    const result = resolveAccountArgument(state([account("a", "Main"), { ...key, id: "k2", label: "Main key" }]), "codex", "main");
+    expect(result).toEqual({ kind: "account", account: expect.objectContaining({ id: "a" }) });
+    const several = resolveAccountArgument(state([account("a", "Mainline"), { ...key, id: "k2", label: "Mainkey" }]), "codex", "main");
+    expect((several as { message: string }).message).toContain(`Mainkey (${PAID_TAG})`);
   });
 });
 

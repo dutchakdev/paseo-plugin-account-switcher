@@ -2,7 +2,9 @@ import type { Account, AccountState, Provider, UsageSnapshot, UsageWindow } from
 
 export const providerName: Record<Provider, string> = { claude: "Claude", codex: "Codex · ChatGPT" };
 
-export const PAID_TAG = "API key · paid per token";
+/** What a key's usage is called wherever a key stands in for a usage summary. */
+export const PAID_SHORT = "paid per token";
+export const PAID_TAG = `API key · ${PAID_SHORT}`;
 
 export const SPEND_LIMITS: Record<Provider, { console: string; url: string }> = {
   claude: { console: "Claude Console", url: "https://platform.claude.com/spending/spend-limits" },
@@ -16,6 +18,21 @@ export function isKey(account: Pick<Account, "kind">): boolean {
 export function switcherCandidates(state: AccountState, provider: Provider): Account[] {
   const accounts = state.accounts.filter((account) => account.provider === provider);
   return [...accounts.filter((account) => !isKey(account)), ...accounts.filter(isKey)];
+}
+
+/** An account's name where several are listed in a sentence: a key says it is paid. */
+export function accountLabelWithTag(account: Pick<Account, "kind" | "label">): string {
+  return isKey(account) ? `${account.label} (${PAID_TAG})` : account.label;
+}
+
+/** The second line of an account in the switcher: a key is paid and has no usage to show. */
+export function switcherDetail(account: Account, snapshot: UsageSnapshot | undefined, available: boolean, now: number): string {
+  if (isKey(account)) return available ? PAID_TAG : `${PAID_TAG} · ${accountStatus(account, undefined).text.toLowerCase()} · check in Accounts`;
+  if (account.login) return "sign-in in progress · finish in Accounts";
+  if (account.authStatus === "error") return "cannot access sign-in · check credentials in Accounts";
+  if (account.authStatus === "unknown") return "sign-in not confirmed · check in Accounts";
+  if (!available) return "sign-in required · check in Accounts";
+  return usageSummary(snapshot, now);
 }
 
 export function spendLimitSentence(provider: Provider): string {

@@ -140,10 +140,11 @@ export function AccountsSurface(props: AccountsProps) {
           {keys.length > 0 ? <View>
             <Text style={{ ...muted(theme), paddingHorizontal: 14, paddingTop: 10 }}>When every subscription is used up</Text>
             <SettingsSwitch label="Continue on an API key" value={state.keyFallback[provider]}
-              hint={state.fallback[provider]
+              hint={!state.defaults[provider] ? "Choose a default account first."
+                : state.fallback[provider]
                 ? "New agents and chats move to a key only when no subscription has room, and come back when a limit resets. Keys bill per token."
                 : "Off while Always use the default is on."}
-              disabled={action.isPending || !state.fallback[provider]}
+              disabled={action.isPending || !state.defaults[provider] || !state.fallback[provider]}
               onValueChange={value => action.run(() => keyFallback({ provider, enabled: value }))} />
           </View> : null}
         </SettingsCard> : null}

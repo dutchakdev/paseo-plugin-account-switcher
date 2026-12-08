@@ -1,5 +1,5 @@
 import type { Account, AccountState, Provider, UsageSnapshot } from "../shared/contracts";
-import { agentModel, currentAccount, idleForSwitch, isKey, switchRisk } from "./format";
+import { accountLabelWithTag, agentModel, currentAccount, idleForSwitch, isKey, switchRisk } from "./format";
 import { accountAvailable } from "./login";
 
 export type AccountArgument = { kind: "open" } | { kind: "account"; account: Account } | { kind: "error"; message: string };
@@ -20,8 +20,8 @@ export function resolveAccountArgument(state: AccountState, provider: Provider, 
     const wanted = query.toLowerCase();
     const exact = accounts.filter((item) => item.label.toLowerCase() === wanted);
     const matches = exact.length ? exact : accounts.filter((item) => item.label.toLowerCase().startsWith(wanted));
-    if (matches.length > 1) return { kind: "error", message: `“${query}” matches several ${shortName[provider]} accounts: ${matches.map((item) => item.label).join(", ")}.` };
-    if (!matches.length) return { kind: "error", message: `No ${shortName[provider]} account is named “${query}”. Accounts: ${accounts.map((item) => item.label).join(", ")}.` };
+    if (matches.length > 1) return { kind: "error", message: `“${query}” matches several ${shortName[provider]} accounts: ${matches.map(accountLabelWithTag).join(", ")}.` };
+    if (!matches.length) return { kind: "error", message: `No ${shortName[provider]} account is named “${query}”. Accounts: ${accounts.map(accountLabelWithTag).join(", ")}.` };
     account = matches[0];
   }
   if (!accountAvailable(account)) return { kind: "error", message: `“${account.label}” ${account.login ? "is still signing in" : "needs sign-in"}. Check it in Accounts.` };

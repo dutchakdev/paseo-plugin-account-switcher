@@ -312,6 +312,18 @@ describe("AccountsSurface API key layout and opt-in switch", () => {
     expect(fixture.rpc).toHaveBeenCalledWith("accounts.key-fallback", { provider: "claude", enabled: true });
   });
 
+  it("disables Continue on an API key until a default account is chosen", () => {
+    const tree = renderSurface(baseState({
+      accounts: [subAccount("s1", "claude"), keyAccount("k1", "claude")],
+      defaults: { claude: null, codex: null },
+      fallback: { claude: true, codex: true },
+      keyFallback: { claude: false, codex: false },
+    }));
+    const toggle = elements(providerSection(tree, "Claude")).find(e => e.type === SettingsSwitch && e.props.label === "Continue on an API key")!;
+    expect(toggle.props.disabled).toBe(true);
+    expect(toggle.props.hint).toBe("Choose a default account first.");
+  });
+
   it("disables Continue on an API key with the fixed hint when Always use the default is on", () => {
     const tree = renderSurface(baseState({
       accounts: [subAccount("s1", "claude"), keyAccount("k1", "claude")],
