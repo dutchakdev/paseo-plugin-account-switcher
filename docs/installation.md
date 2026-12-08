@@ -89,20 +89,20 @@ Official Anthropic and OpenAI API keys can be added as reserve accounts alongsid
 Where keys are stored on the daemon:
 
 - **Claude:** `<plugin data dir>/keys/<account id>` with mode `0600` inside a `0700` directory. The launcher injects the key only as `ANTHROPIC_API_KEY` when starting the CLI.
-- **Codex:** passed over stdin to `codex login --with-api-key` and stored in that key profile's `auth.json` (`0600`), whose `config.toml` sets `forced_login_method = "api"`.
+- **Codex:** passed over stdin to `codex login --with-api-key` and stored in that key profile's `auth.json` (its file mode is set by the Codex CLI), whose `config.toml` sets `forced_login_method = "api"`.
 
 Keys stay on the daemon, never appear in limits, the usage monitor, or Paseo's Usage view, and cannot be set as the provider default. Key cards provide **Check**, **Replace key** (keeps bindings; running agents use the new key from their next start), **Rename**, and **Remove** (switch bound agents away first; deletes the saved key file and profile).
 
-An agent moved onto a key through new-agent fallback, a failover row button, or automatic failover moves back to a subscription once a limits reading shows one has room—at the end of its turn or when the new reading arrives—without sending **Continue.** An agent you put on a key yourself (**Apply**, `/account`, or at creation) stays on the key.
+An agent moved onto a key through new-agent fallback, a failover row button, or automatic failover moves back to a subscription once a limits reading shows one has room—at the end of its turn or when the new reading arrives—without sending **Continue.** An agent you put on a key yourself (**Apply**, `/account`, or at creation) stays on the key. After a daemon restart, returns wait until Paseo next calls the plugin (an agent hook or an open Accounts or Usage view), so an idle key agent can spend one turn on the key before it returns. **Continue on an API key** needs a default account for the provider and is unavailable until one is chosen.
 
 ### Set a spend limit
 
-API keys bill a card per token once any monthly credits are used up. Account Switcher cannot read your credit balance or money spent and does not enforce a spend cap. Before turning on **Continue on an API key** (or switching a chat to a key), set a monthly spend limit in the provider's console—the **Add API key** and **Replace key** forms include an **Open spend limits** link to the same page:
+API keys bill a card per token once any monthly credits are used up. Account Switcher cannot read your credit balance or money spent and does not enforce a spend cap, so the provider's own limit is the only guard. Set it before turning on **Continue on an API key** (or switching a chat to a key). The **Add API key** and **Replace key** forms include an **Open spend limits** link to the provider's page.
 
-- **Claude Console:** [https://platform.claude.com/spending/spend-limits](https://platform.claude.com/spending/spend-limits)
-- **OpenAI Platform:** [https://platform.openai.com/settings/organization/limits](https://platform.openai.com/settings/organization/limits)
+- **Claude.** In the [Claude Console](https://platform.claude.com/spending/spend-limits), open **Spend limits**, choose **Monthly spend limit**, then **Set limit** (or **Adjust limit**). When usage reaches it, the API rejects requests (HTTP 400, "You have reached your specified API usage limits"). Anthropic notes that a limit on the default workspace might not count or stop some usage; the organization limit applies to all usage.
+- **OpenAI.** On the [OpenAI Platform limits page](https://platform.openai.com/settings/organization/limits), enter a monthly spend limit **and turn on Enforce a hard limit**. A limit alone, like a spend alert, only notifies; it does not make requests fail. Limits exist per organization, per project, and per API key (set a hard limit on the key at [API keys](https://platform.openai.com/api-keys)).
 
-Set the monthly limit to the amount you are willing to spend (for example, your monthly credit allowance). When that spend limit is reached, the provider stops requests and the chat shows the provider's own error; there is no automatic failover away from a key.
+Set the limit to the amount you are willing to spend (for example, your monthly credit allowance). Enforcement is not instantaneous, so recorded spend can slightly exceed the limit. When the limit stops a key, the chat shows the provider's own error; there is no automatic failover away from a key.
 
 ## Update
 

@@ -13,9 +13,9 @@ Account Switcher 让你在 Paseo 中使用多个 Claude 和 ChatGPT/Codex 订阅
 - 创建智能体的工具可以指定起始账号：创建时在智能体环境中设置 `PASEO_ACCOUNT_SWITCHER_ACCOUNT` 为账号名称或 ID（包括 API 密钥），智能体就会在该账号上启动，不受限制影响。以此方式指定在 API 密钥上启动的智能体会留在该密钥上，不会自动切回。该账号无法使用，或已选择 **Always use the default** 而该账号不是默认账号时，不会创建智能体。
 - 在输入框中输入 `/account 名称` 可切换当前对话的账号，`/account default` 切换到提供商的默认账号：智能体空闲时立即生效，否则在切换器中通过 **Apply** 应用。命令中心（⌘K）为每个已登录的订阅账号提供 **Make “名称” the default**（不包含 API 密钥）。
 - 对话中会有一行记录已应用的切换、新智能体未使用默认账号的原因（包括回退到备用 API 密钥），以及订阅限制重置后切回订阅账号的记录。这些记录是尽力而为的，在守护进程重启后不会保留。
-- 已登录的订阅账号也会显示在 Paseo 的 Usage 视图中；使用托管账号的智能体，其 Paseo 用量弹窗会显示该账号。API 密钥不会出现在限制监控或 Paseo 的 Usage 视图中。
+- 已登录的订阅账号也会显示在 Paseo 的 Usage 视图中；使用托管账号的智能体，其会话环境会带上该账号的配置目录（Paseo 自己的用量视图随后显示什么，由 Paseo 决定）。API 密钥不会出现在限制监控或 Paseo 的 Usage 视图中。
 - 当某个回合因所用账号的限制已用尽而停止时，对话中会出现一行，显示限制解除的时间，以及一个按钮（例如 **Switch to Second and continue**），用于切换到剩余最多的已登录订阅账号。切换后会请智能体继续。如果没有已登录的订阅账号有余量、至少有一个订阅账号已用尽，且开启了 **Continue on an API key**（同时未开启 **Always use the default**），该行会提供就绪的 API 密钥并标注 **(API key, paid per token)**；否则如实说明没有其他账号有余量。Codex 将这类回合报告为失败；Claude 则将其报告为已完成，因此只有当上次读取的数据已显示账号用尽、且该账号的付费额外用量没有剩余时，插件才会检查已完成的 Claude 回合。每次账号用尽，对话中只出现一行，而不是每个回合一行。在 Accounts 中该提供商下，**When a limit runs out during a chat** 可设为 **Switch automatically**，无需点击即自动切换；默认值为 **Offer a switch**。在已完成的 Claude 回合之后，自动切换不会请智能体继续，因为该回合可能确实已经完成；该行会说明下一条消息将在新账号上运行。自动切换每个回合最多一次，每个对话每小时最多三次，且不会切回该对话一小时内刚离开的账号；切换到 API 密钥不受每小时次数上限和一小时内离开列表的限制，但仍遵守每回合一次的规则。
-- **API 密钥作为付费备用。** 在 Accounts 中各提供商的 **API keys** 分区下，可添加官方 Anthropic 或 OpenAI API 密钥。密钥仅支持官方端点（不支持自定义基础 URL），在月度赠送额度用尽后按 token 向银行卡计费，且插件不显示余额或已花费金额；请在 [Claude Console](https://platform.claude.com/spending/spend-limits) 或 [OpenAI Platform](https://platform.openai.com/settings/organization/limits) 设置月度消费上限。在 **When every subscription is used up** 下开启 **Continue on an API key** 后，新智能体和对话仅在没有任何已登录订阅账号有余量且至少有一个订阅账号已用尽时才会转到密钥（未登录或未验证的订阅不算作已用尽）。一旦用量读数显示订阅账号恢复余量，智能体会在当前回合结束或新读数到达时自动切回，且不发送 **Continue.** 提示。由你亲自放到密钥上的智能体（通过 **Apply**、`/account` 或创建时指定）会留在密钥上，不会自动切回。密钥卡片提供 **Check**、**Replace key**（运行中的智能体从下次启动起使用新密钥）、**Rename** 和 **Remove** 操作。
+- **API 密钥作为付费备用。** 在 Accounts 中各提供商的 **API keys** 分区下，可添加官方 Anthropic 或 OpenAI API 密钥。密钥仅支持官方端点（不支持自定义基础 URL），在月度赠送额度用尽后按 token 向银行卡计费，且插件不显示余额或已花费金额；请在 [Claude Console](https://platform.claude.com/spending/spend-limits) 或 [OpenAI Platform](https://platform.openai.com/settings/organization/limits) 设置月度消费上限（OpenAI 还需开启 **Enforce a hard limit**；执行存在轻微延迟，实际花费可能略高于上限）。在 **When every subscription is used up** 下开启 **Continue on an API key** 后，新智能体和对话仅在没有任何已登录订阅账号有余量且至少有一个订阅账号已用尽时才会转到密钥（未登录或未验证的订阅不算作已用尽）。一旦用量读数显示订阅账号恢复余量，智能体会在当前回合结束或新读数到达时自动切回，且不发送 **Continue.** 提示。由你亲自放到密钥上的智能体（通过 **Apply**、`/account` 或创建时指定）会留在密钥上，不会自动切回。该提供商需要先设置默认账号，否则此开关保持关闭。守护进程重启后，切回要等到 Paseo 下次调用插件才会进行，因此处于空闲的密钥智能体可能在切回前多用一个回合的密钥。密钥卡片提供 **Check**、**Replace key**（运行中的智能体从下次启动起使用新密钥）、**Rename** 和 **Remove** 操作。
 - 输入框旁的账号标签会打开当前对话的切换器。API 密钥排在订阅账号之后并标注 **API key · paid per token**，运行在密钥上时标签会显示 **paid per token**。对话只会通过 **Apply**、`/account 名称`、限制行的切换按钮、你开启的自动切换，或从备用 API 密钥自动切回来更换账号，且仅在智能体空闲、没有待处理的权限请求时进行；Paseo 会重新加载智能体并保留会话。在重新加载之前被拒绝的切换不会改变任何内容。如果切换在重新加载开始后失败，插件会尝试恢复之前的账号。
 
 ## 设置
@@ -37,7 +37,7 @@ Account Switcher 让你在 Paseo 中使用多个 Claude 和 ChatGPT/Codex 订阅
 ## 限制
 
 - **Apply** 和从 API 密钥自动切回都会通过 Paseo 重新加载智能体，而 Paseo 无法锁定同一时刻从另一个客户端发送的消息，该消息可能被中断。
-- API 密钥按 token 计费，不显示额度余额或已花费金额，插件也不会控制消费上限。请在 Claude Console 或 OpenAI Platform 设置月度消费上限。API 密钥上不会触发自动故障转移：提供商的消费上限触发后，回合会直接显示提供商的错误信息。
+- API 密钥按 token 计费，不显示额度余额或已花费金额，插件也不会控制消费上限。请在 Claude Console 或 OpenAI Platform 设置月度消费上限；OpenAI 还需开启 **Enforce a hard limit**，否则上限只会发出通知。执行并非即时，花费可能略高于上限。API 密钥上不会触发自动故障转移：提供商的消费上限触发后，回合会直接显示提供商的错误信息。
 - Paseo 不会说明回合为何失败，并且会把因限制而停止的 Claude 回合报告为已完成，因此只有当插件在回合结束后重新读取的限制数据显示账号已用尽时，才会出现限制行。提供商未报告的限制不会触发该行，插件无法确认其账号的智能体也不会。该提供商的账号切换关闭时，不会给出任何切换建议。
 - Paseo 的 Usage 视图可能会把同一个托管账号显示两次：在你打开使用该账号的智能体的用量详情后，Paseo 自带的 Claude 或 Codex 卡片可能会出现在 Account Switcher 卡片旁边。插件无法合并不同来源的卡片。
 - 不同套餐提供的模型不同：切换到不提供该智能体模型的套餐后，下一条消息会失败。对于 Codex，切换器会将智能体的模型与该账号套餐提供的模型进行比较，并在 **Apply** 前给出提示。Claude 不报告其模型，因此 Claude 没有此项检查。

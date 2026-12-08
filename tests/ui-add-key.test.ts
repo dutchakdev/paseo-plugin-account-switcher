@@ -192,7 +192,7 @@ describe("AddKeyForm", () => {
 
     fixture.reset();
     const codexTree = render("codex");
-    expect(text(codexTree)).toContain("Balance not available. Set a monthly spend limit in the OpenAI Platform to your monthly credits.");
+    expect(text(codexTree)).toContain("Balance not available. In the OpenAI Platform, set a monthly spend limit to your monthly credits and turn on Enforce a hard limit.");
     (inlineAction(codexTree, "Open spend limits")!.props.onPress as () => void)();
     expect(fixture.openExternal).toHaveBeenLastCalledWith("https://platform.openai.com/settings/organization/limits");
 

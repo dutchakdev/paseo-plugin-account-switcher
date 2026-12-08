@@ -104,7 +104,7 @@ describe("API key card",()=>{
 
   it("uses OpenAI Platform in the spend-limit sentence for Codex keys",()=>{
     const tree=mountKey({provider:"codex",keyHint:"…9f0e"}).render();
-    expect(text(tree)).toContain("Balance not available. Set a monthly spend limit in the OpenAI Platform to your monthly credits.");
+    expect(text(tree)).toContain("Balance not available. In the OpenAI Platform, set a monthly spend limit to your monthly credits and turn on Enforce a hard limit.");
   });
 
   it("checks a key via auth.check and reports the result in key terms",async()=>{

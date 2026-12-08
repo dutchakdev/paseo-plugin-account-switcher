@@ -195,6 +195,9 @@ export default function contribute(server:PluginServerContext){
   if(pending)void appendAccountNote(paseo,agent.id,pending.note);
   await controller.observeAgentRegistration(agent.id);
  });
+ // These events carry nothing the plugin needs. They only hand it a Paseo context sooner after a restart, so a return
+ // check can run before the first agent turn ends.
+ const removeContext=["agent.turn_started","agent.closed","agent.permission_requested","workspace.created"].map(name=>server.on(name as "agent.closed",(_,{paseo})=>{latestPaseo=paseo;}));
  // Paseo does not say why a turn failed. The evidence is the plugin's own reading of the agent's account, taken again now:
  // a used-up account gets a row, once per exhaustion, and any other failure is left alone.
  // Claude reports a turn its limit stopped as completed (the SDK's error result has subtype "success"), Codex as failed.
@@ -251,5 +254,5 @@ export default function contribute(server:PluginServerContext){
    await appendFailoverRow(paseo,agent.id,row);
   }catch(error){console.error(`Could not check whether agent ${agent.id} ran out of its account's limit: ${reason(error)}`);}
  });
- return async()=>{removeReading();removeCreate();removeHook();removeCreated();removeTurnEnded();startNotes.clear();await controller.close();};
+ return async()=>{removeReading();removeCreate();removeHook();removeCreated();removeTurnEnded();for(const remove of removeContext)remove();startNotes.clear();await controller.close();};
 }

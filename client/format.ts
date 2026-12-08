@@ -36,7 +36,10 @@ export function switcherDetail(account: Account, snapshot: UsageSnapshot | undef
 }
 
 export function spendLimitSentence(provider: Provider): string {
-  return `Balance not available. Set a monthly spend limit in the ${SPEND_LIMITS[provider].console} to your monthly credits.`;
+  // OpenAI only stops requests at its limit when "Enforce a hard limit" is on; a limit alone is a notification.
+  return provider === "codex"
+    ? `Balance not available. In the ${SPEND_LIMITS.codex.console}, set a monthly spend limit to your monthly credits and turn on Enforce a hard limit.`
+    : `Balance not available. Set a monthly spend limit in the ${SPEND_LIMITS[provider].console} to your monthly credits.`;
 }
 
 export function supportedProvider(value: string): Provider | null {

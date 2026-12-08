@@ -873,6 +873,21 @@ describe("API key failover and return", () => {
       expect(keyReturnCheck).not.toHaveBeenCalled();
     } finally { keyReturnCheck.mockRestore(); }
   });
+  it("learns the Paseo context from turn_started, closed, permission_requested and workspace.created", async () => {
+    const keyReturnCheck = vi.spyOn(KeyReturn.prototype, "check").mockResolvedValue();
+    try {
+      for (const name of ["agent.turn_started", "agent.closed", "agent.permission_requested", "workspace.created"]) {
+        controller.readingListeners.clear();
+        const ctx = startAll(), { paseo } = paseoRecorder();
+        expect(ctx.on.has(name)).toBe(true);
+        await ctx.on.get(name)!({ agent: { id: "agent-1", provider: "codex" } }, { paseo });
+        keyReturnCheck.mockClear();
+        controller.emitReading(reading("work", 10));
+        expect(keyReturnCheck).toHaveBeenCalledWith(paseo);
+        await ctx.cleanup();
+      }
+    } finally { keyReturnCheck.mockRestore(); }
+  });
   it("learns the Paseo context from usage.list, session_open, agent.created, and turn_ended", async () => {
     const keyReturnCheck = vi.spyOn(KeyReturn.prototype, "check").mockResolvedValue();
     try {
