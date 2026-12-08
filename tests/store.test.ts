@@ -68,3 +68,19 @@ it("reads a registry without an automatic failover choice as off for both provid
  expect((await new AccountStore(root).read()).autoFailover).toEqual({claude:true,codex:false});
  expect((await store.snapshot()).autoFailover).toEqual({claude:true,codex:false});
 });
+
+it("preserves recovery evidence across sign-out and refuses to re-enroll a bound account", async () => {
+ const root = await mkdtemp(join(tmpdir(), "account-recovery-")); roots.push(root);
+ const store = new AccountStore(root);
+ await store.initialize({claude:join(root,"claude"),codex:join(root,"codex")});
+ const account = await store.add("codex", "Team");
+ const ready = { identityKey:"workspace", recoveryPrincipal:"member-a", email:null, plan:null, authStatus:"ready" as const };
+ await store.updateIdentity(account.id, ready);
+ await store.prepare("agent", "codex", account.id);
+ const lost = await store.updateIdentity(account.id, { identityKey:null, email:null, plan:null, authStatus:"needs_auth" });
+ expect(lost.recoveryPrincipal).toBe("member-a");
+ const other = await store.updateIdentity(account.id, { ...ready, recoveryPrincipal:"member-b" });
+ expect(other.recoveryPrincipal).toBeNull();
+ expect((await store.updateIdentity(account.id, ready)).recoveryPrincipal).toBeNull();
+ expect((await store.snapshot()).accounts.find(a=>a.id===account.id)).not.toHaveProperty("recoveryPrincipal");
+});

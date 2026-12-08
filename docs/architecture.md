@@ -177,3 +177,5 @@ The root is `$PASEO_HOME/account-switcher`, or `~/.paseo/account-switcher` by de
 The registry includes account labels, identity metadata, original commands, defaults, per-provider fallback and automatic-failover choices, and bindings. Access and refresh tokens stay in provider-owned credential storage. They are not returned through plugin RPCs or written to the limits cache. The sign-in RPC exposes only the temporary authorization information needed for that attempt.
 
 Deleting a managed account removes its local profile and its exact Claude Keychain item where applicable. Shared provider history remains. Removing the Paseo plugin installation does not remove this separate data directory. Back it up as private authentication-related data; do not attach it to public issues.
+
+Managed accounts retain a private hash of the person and organization (Claude) or user and workspace (Codex) observed at a successful sign-in check while the profile has no bindings. A lost login keeps this evidence. A check on an already-bound legacy account cannot establish the original person. This metadata is local to the registry and the existing sign-in guard still applies.

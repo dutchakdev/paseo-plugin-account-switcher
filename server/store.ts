@@ -5,7 +5,7 @@ import { z } from "zod";
 import { AccountSchema, BindingSchema, ProviderSchema, type Provider, type AccountState } from "../shared/contracts";
 import { atomicWrite, isMissing } from "./files";
 
-export const StoredAccountSchema = AccountSchema.extend({ home: z.string(), identityKey: z.string().nullable(), generation: z.number().int(), loginToken:z.string().nullable().default(null) });
+export const StoredAccountSchema = AccountSchema.extend({ home: z.string(), recoveryPrincipal: z.string().nullable().optional(), identityKey: z.string().nullable(), generation: z.number().int(), loginToken:z.string().nullable().default(null) });
 export type StoredAccount = z.infer<typeof StoredAccountSchema>;
 const StoredBindingSchema = BindingSchema.extend({ launchAccountId: z.string().nullable(), launchToken: z.string().nullable(), registrationObserved:z.boolean().default(false), boundAt:z.string().optional() });
 export type StoredBinding = z.infer<typeof StoredBindingSchema>;
@@ -94,7 +94,23 @@ export class AccountStore {
      binding.pendingAccountId=accountId===binding.currentAccountId?null:accountId;binding.error=null;binding.status="ready";binding.launchToken=null;binding.registrationObserved=true;return binding;
    });
  }
- async updateIdentity(id:string,update:Pick<StoredAccount,"identityKey"|"email"|"plan"|"authStatus">,expected?:Pick<StoredAccount,"generation"|"loginToken">):Promise<StoredAccount> {
-   return this.change(state=>{const account=accountFrom(state,id);if(expected&&(account.generation!==expected.generation||account.loginToken!==expected.loginToken))return account;if(account.identityKey!==update.identityKey)account.generation++;Object.assign(account,update);return account;});
+ async updateIdentity(id:string,update:Pick<StoredAccount,"recoveryPrincipal"|"identityKey"|"email"|"plan"|"authStatus">,expected?:Pick<StoredAccount,"generation"|"loginToken">):Promise<StoredAccount> {
+   return this.change(state=>{
+     const account=accountFrom(state,id);
+     if(expected&&(account.generation!==expected.generation||account.loginToken!==expected.loginToken))return account;
+     const { recoveryPrincipal, ...status } = update;
+     if (account.source === "managed" && status.authStatus === "ready") {
+       const bound = state.bindings.some(binding =>
+         [binding.currentAccountId, binding.launchAccountId, binding.pendingAccountId].includes(id));
+       // A bound legacy account has no evidence of the original person. Later
+       // checks must never enroll a different person on behalf of existing chats.
+       if (!bound) account.recoveryPrincipal = recoveryPrincipal ?? null;
+       else if (account.recoveryPrincipal && account.recoveryPrincipal !== recoveryPrincipal)
+         account.recoveryPrincipal = null;
+     }
+     if(account.identityKey!==status.identityKey)account.generation++;
+     Object.assign(account,status);
+     return account;
+   });
  }
 }
