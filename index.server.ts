@@ -32,7 +32,7 @@ export default function contribute(server:PluginServerContext){
   read:async()=>{await controller.ready;return controller.store.read();},
   usage:()=>controller.usage.list(),
   current:(paseo,id,provider,registry)=>controller.accountOf(paseo,id,provider,registry),
-  model:async(paseo,id)=>{const snapshot=await paseo.agents.ref(id).refresh().catch(()=>null);return snapshot?.agent.runtimeInfo?.model||snapshot?.agent.model||null;},
+  model:async(paseo,id)=>{const snapshot=await paseo.agents.ref(id).refresh();return snapshot?.agent.runtimeInfo?.model||snapshot?.agent.model||null;},
   switchTo:async(paseo,id,acc,expected)=>{await controller.ensureRuntime(paseo);await controller.switcher(paseo).switchTo(id,acc,expected);},
   note:appendAccountNote,
  });

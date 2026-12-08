@@ -192,7 +192,7 @@ export class AccountController {
      if(current.generation!==account.generation)return current;
      if(result.status==="ready"){
       current.authStatus="ready";
-      current.models=result.models.length?result.models:null;
+      current.models=result.models;
       const identity=keyIdentity(key);
       if(current.identityKey!==identity){current.identityKey=identity;current.keyHint=keyHint(key);current.generation++;}
      }else if(result.status==="rejected"){
@@ -260,11 +260,11 @@ export class AccountController {
   try{const state=await this.store.read();await prepareProfile({provider,home:account.home,sourceHome:state.sourceHomes[provider],sourceEnvironment:state.sourceEnvironment[provider]});return AccountSchema.parse(account);}
   catch(error){await this.store.remove(account.id,async()=>{await rm(dirname(account.home),{recursive:true,force:true});});throw error;}
  }
- private async verifyApiKey(provider:Provider,key:string):Promise<string[]|null>{
+ private async verifyApiKey(provider:Provider,key:string):Promise<string[]>{
   const result=await this.keyDependencies.check(provider,key);
   if(result.status==="rejected")throw new Error("The key was rejected.");
   if(result.status==="unverified")throw new Error("Could not verify the key; try again.");
-  return result.models.length?result.models:null;
+  return result.models;
  }
  private async storeApiKey(provider:Provider,account:StoredAccount,state:Registry,key:string):Promise<void>{
   if(provider==="claude")await writeKeyFile(this.store.root,account.id,key);

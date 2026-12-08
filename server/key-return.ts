@@ -107,11 +107,18 @@ export class KeyReturn {
       pendingAccountId: snapshot.pendingAccountId,
       returnTo: snapshot.returnTo,
     };
-    const model = await this.deps.model(paseo, snapshot.agentId).catch(() => null);
+    let model: string | null;
+    try {
+      model = await this.deps.model(paseo, snapshot.agentId);
+    } catch (error) {
+      console.error(`Could not read model for agent ${snapshot.agentId}: ${errorMessage(error)}`);
+      return;
+    }
     const accounts = afterConfirm.accounts.filter(a => a.provider === snapshot.provider);
     const targetId = returnTarget({
       returnTo: expected.returnTo,
       defaultId: afterConfirm.defaults[snapshot.provider],
+      fromId: confirmedKey.id,
       accounts,
       usage,
       model,

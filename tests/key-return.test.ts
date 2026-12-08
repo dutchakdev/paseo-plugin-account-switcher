@@ -258,7 +258,8 @@ describe("KeyReturn", () => {
     expect(switchTo).toHaveBeenCalledTimes(2);
   });
 
-  it("reads usage once per check and treats model lookup failures as null without skipping", async () => {
+  it("reads usage once per check, skips a candidate whose model lookup throws, and still returns others", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
     const { registry, keyReturn, usage, model, switchTo, note } = setup({
       snapshots: [
         okSnapshot("a", 20, { models: ["claude-sonnet-4-6"] }),
@@ -272,10 +273,22 @@ describe("KeyReturn", () => {
     });
     await keyReturn.check(paseo);
     expect(usage).toHaveBeenCalledTimes(1);
-    expect(switchTo).toHaveBeenCalledWith(paseo, "agent-1", "a", { status: "ready", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, returnTo: "a" });
+    expect(switchTo).toHaveBeenCalledTimes(1);
     expect(switchTo).toHaveBeenCalledWith(paseo, "agent-2", "b", { status: "ready", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, returnTo: "a" });
-    expect(note).toHaveBeenCalledWith(paseo, "agent-1", { kind: "returned", from: "Backup", to: "Work", reason: null });
+    expect(note).toHaveBeenCalledTimes(1);
     expect(note).toHaveBeenCalledWith(paseo, "agent-2", { kind: "returned", from: "Backup", to: "Personal", reason: null });
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(String(err.mock.calls[0]?.[0])).toContain("agent-1");
+  });
+
+  it("uses the current key's model list to avoid returning to a subscription that lacks the agent's model", async () => {
+    const { registry, keyReturn, model, switchTo } = setup({
+      snapshots: [okSnapshot("a", 20, { models: ["m-1"] })],
+    });
+    registry.accounts.find(a => a.id === "k")!.models = ["m-x"];
+    model.mockResolvedValue("m-x");
+    await keyReturn.check(paseo);
+    expect(switchTo).not.toHaveBeenCalled();
   });
 
   it("skips switchTo when the binding changes before switching", async () => {

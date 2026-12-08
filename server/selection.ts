@@ -79,8 +79,11 @@ export function defaultBlocker(input: Parameters<typeof launchOrder>[0]): Blocke
 }
 
 /** Subscription an agent running on an API key should return to once a reading shows room, or null to stay on the key. */
-export function returnTarget(input: { returnTo: string | null; defaultId: string | null; accounts: readonly SelectionAccount[]; usage: readonly UsageSnapshot[]; model: string | null; now: number }): string | null {
-  const { subs, snapshotOf, subModel } = subscriptionContext(input);
+export function returnTarget(input: { returnTo: string | null; defaultId: string | null; fromId: string | null; accounts: readonly SelectionAccount[]; usage: readonly UsageSnapshot[]; model: string | null; now: number }): string | null {
+  const { subs, snapshotOf, known } = subscriptionContext(input);
+  const fromAccount = input.fromId ? input.accounts.find(account => account.id === input.fromId) : undefined;
+  const knownByKey = !!input.model && !!fromAccount?.models?.includes(input.model);
+  const returnModel = known || knownByKey ? input.model : null;
   const hasSub = (id: string | null): id is string => id !== null && subs.some(account => account.id === id);
   const anchor = hasSub(input.returnTo) ? input.returnTo : hasSub(input.defaultId) ? input.defaultId : subs[0]?.id ?? null;
   if (!anchor) return null;
@@ -89,7 +92,7 @@ export function returnTarget(input: { returnTo: string | null; defaultId: string
     const account = subs.find(item => item.id === id);
     const snapshot = snapshotOf(id);
     if (!account || !signedIn(account) || !snapshot || (snapshot.status !== "ok" && snapshot.status !== "stale")) continue;
-    if (blocker(snapshot, subModel, input.now) === null) return id;
+    if (blocker(snapshot, returnModel, input.now) === null) return id;
   }
   return null;
 }

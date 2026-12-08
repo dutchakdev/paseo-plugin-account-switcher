@@ -209,20 +209,22 @@ describe("AccountController API key lifecycle", () => {
     await expect(controller.addKey("claude", "Other provider", KEY)).resolves.toMatchObject({ provider: "claude", kind: "apiKey" });
   });
 
-  it("stores models as null when the provider returns an empty model list", async () => {
+  it("stores an empty model list as [] on ready checks and leaves models untouched on failed checks", async () => {
     const { controller } = await start();
     check.mockResolvedValueOnce({ status: "ready", models: [] });
     const key = await controller.addKey("claude", "Backup", KEY);
-    expect(accountFrom(await controller.store.read(), key.id).models).toBeNull();
+    expect(accountFrom(await controller.store.read(), key.id).models).toEqual([]);
 
     check.mockResolvedValueOnce({ status: "ready", models: [] });
     await controller.replaceKey(key.id, KEY2);
-    expect(accountFrom(await controller.store.read(), key.id).models).toBeNull();
+    expect(accountFrom(await controller.store.read(), key.id).models).toEqual([]);
 
     check.mockResolvedValueOnce({ status: "ready", models: ["m-1"] });
     expect((await controller.checkAccount(key.id)).models).toEqual(["m-1"]);
     check.mockResolvedValueOnce({ status: "ready", models: [] });
-    expect((await controller.checkAccount(key.id)).models).toBeNull();
+    expect((await controller.checkAccount(key.id)).models).toEqual([]);
+    check.mockResolvedValueOnce({ status: "unverified" });
+    expect((await controller.checkAccount(key.id)).models).toEqual([]);
   });
 
   it("leaves nothing behind when storing the key fails", async () => {
