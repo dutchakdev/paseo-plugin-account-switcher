@@ -13,8 +13,8 @@ const otherClaudeIdentity = `claude:${"fedcba9876543210".repeat(4)}`;
 const codexIdentity = "5c1f8a52-47b5-4f0e-9a9a-6d7d51b3e2c4";
 
 const account = (overrides: Partial<StoredAccount> & Pick<StoredAccount, "id">): StoredAccount => ({
-  provider: "claude", label: overrides.id, source: "managed", email: null, plan: null, authStatus: "ready",
-  createdAt: "2026-10-01T00:00:00.000Z", home: `/profiles/${overrides.id}`, identityKey: claudeIdentity, generation: 1, loginToken: null,
+  provider: "claude", label: overrides.id, kind: "subscription", source: "managed", email: null, plan: null, authStatus: "ready",
+  createdAt: "2026-10-01T00:00:00.000Z", home: `/profiles/${overrides.id}`, identityKey: claudeIdentity, generation: 1, loginToken: null, models: null,
   ...overrides,
 });
 const registry = (...accounts: StoredAccount[]) => ({ accounts, integration: { enabled: false, error: null, providers: ["claude", "codex"] } as Registry["integration"] });

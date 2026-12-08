@@ -331,9 +331,9 @@ describe("auth and config integration", () => {
     const paseo = { config: { get: async () => ({ config }), patch } } as unknown as PaseoApi;
     await installIntegration(paseo, store); patch.mockClear();
     await store.change(state => {
-      state.bindings.push({ agentId: "in-flight", provider: "codex", currentAccountId: "system-codex", pendingAccountId: "system-codex", launchAccountId: "system-codex", launchToken: "old-switch-receipt", status: "switching", error: null, registrationObserved: true });
-      state.bindings.push({ agentId: "default-start", provider: "claude", currentAccountId: null, pendingAccountId: null, launchAccountId: "system-claude", launchToken: "old-default-receipt", status: "ready", error: null, registrationObserved: false });
-      state.bindings.push({ agentId: "confirmed", provider: "claude", currentAccountId: "system-claude", pendingAccountId: null, launchAccountId: "system-claude", launchToken: null, status: "ready", error: null, registrationObserved: true });
+      state.bindings.push({ agentId: "in-flight", provider: "codex", currentAccountId: "system-codex", pendingAccountId: "system-codex", launchAccountId: "system-codex", launchToken: "old-switch-receipt", status: "switching", error: null, registrationObserved: true, returnTo: null });
+      state.bindings.push({ agentId: "default-start", provider: "claude", currentAccountId: null, pendingAccountId: null, launchAccountId: "system-claude", launchToken: "old-default-receipt", status: "ready", error: null, registrationObserved: false, returnTo: null });
+      state.bindings.push({ agentId: "confirmed", provider: "claude", currentAccountId: "system-claude", pendingAccountId: null, launchAccountId: "system-claude", launchToken: null, status: "ready", error: null, registrationObserved: true, returnTo: null });
     });
     const launcherBefore = await stat(launcherPath(root, "claude"));
     config.providers.codex.command = ["/not-resolvable-and-must-not-be-resolved"];
