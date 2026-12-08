@@ -195,4 +195,29 @@ describe("when the plugin may switch an agent on its own", () => {
     expect(guard.hasTurn("other", "t1", t0 + minute)).toBe(false);
     expect(guard.hasTurn("agent", "t1", t0 + hour)).toBe(false);
   });
+  it("never blocks or counts moves onto a key", () => {
+    const guard = new AutoFailoverGuard();
+    for (const turn of ["t1", "t2", "t3"]) guard.record("ag", turn, turn === "t2" ? "b" : "a", turn === "t2" ? "a" : "b", t0);
+    expect(guard.allow("ag", "t4", "a", "b", t0)).toBe(false);            // cap reached, unchanged
+    expect(guard.allow("ag", "t4", "a", "k", t0, true)).toBe(true);       // a key is exempt
+    guard.record("ag", "t4", "a", "k", t0, true);
+    expect(guard.hasTurn("ag", "t4", t0)).toBe(true);
+    expect(guard.allow("ag", "t4", "a", "k", t0, true)).toBe(false);      // still one per turn
+    expect(guard.allow("ag", "t4", "k", "c", t0)).toBe(false);            // exempt switch still blocks same turn
+    expect(guard.allow("ag", "t5", "k", "k", t0, true)).toBe(false);      // still refuses same account
+  });
+  it("keeps exempt switches out of the hourly cap and the left-within-the-hour list", () => {
+    const guard = new AutoFailoverGuard();
+    guard.record("ag", "t1", "a", "b", t0);
+    guard.record("ag", "t2", "b", "c", t0 + minute);
+    guard.record("ag", "t3", "c", "k", t0 + 2 * minute, true);
+    expect(guard.allow("ag", "t4", "d", "e", t0 + 3 * minute)).toBe(true);       // only two counted switches
+    expect(guard.allow("ag", "t4", "k", "c", t0 + 3 * minute)).toBe(true);       // leaving c onto a key did not blacklist c
+    expect(guard.allow("ag", "t3", "k", "c", t0 + 3 * minute)).toBe(false);      // same turn still blocked
+    expect(guard.allow("ag", "t1", "b", "k", t0 + 3 * minute, true)).toBe(false); // non-exempt switch still blocks same turn
+    // Exempt move is also not blocked by an account left within the hour.
+    const bounced = new AutoFailoverGuard();
+    bounced.record("ag", "t1", "k", "a", t0);
+    expect(bounced.allow("ag", "t2", "a", "k", t0 + minute, true)).toBe(true);
+  });
 });
