@@ -2,6 +2,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import * as rpc from "./shared/contracts";
 import { AccountController } from "./server/controller";
 import { AutoFailoverGuard, extraUsageLeft, failoverDecision, mayBeUsedUp } from "./server/failover";
+import { KeyReturn } from "./server/key-return";
 import type { PaseoApi } from "./server/paseo-api";
 import { registerPaseoUsage } from "./server/paseo-usage";
 import { profileEnv } from "./server/session-env";
@@ -25,6 +26,16 @@ const SWITCH_FAILED="The switch failed; the plugin log has details.";
 
 export default function contribute(server:PluginServerContext){
  const controller=new AccountController();
+ let latestPaseo:PaseoApi|null=null;
+ const logReturnError=()=>{console.error("Could not check whether an API key agent can return.");};
+ const keyReturn=new KeyReturn({
+  read:async()=>{await controller.ready;return controller.store.read();},
+  usage:()=>controller.usage.list(),
+  model:async(paseo,id)=>{const snapshot=await paseo.agents.ref(id).refresh().catch(()=>null);return snapshot?.agent.runtimeInfo?.model||snapshot?.agent.model||null;},
+  switchTo:async(paseo,id,acc)=>{await controller.ensureRuntime(paseo);await controller.switcher(paseo).switchTo(id,acc);},
+  note:appendAccountNote,
+ });
+ const removeReading=controller.onReading(()=>{if(latestPaseo)void keyReturn.check(latestPaseo).catch(logReturnError);});
  // Notes are best effort: a failure while preparing one is logged and never changes the switch or the agent's creation.
  const note=async(agentId:string,make:()=>Promise<AccountNote|null>)=>{try{return await make();}catch(error){console.error(`Could not prepare the account note for agent ${agentId}: ${error instanceof Error?error.message:String(error)}`);return null;}};
  const labelOf=(state:Awaited<ReturnType<typeof controller.store.read>>,id:string|null|undefined)=>id?state.accounts.find(a=>a.id===id)?.label??null:null;
@@ -32,7 +43,7 @@ export default function contribute(server:PluginServerContext){
  // An agent whose creation fails never gets that event, so entries expire.
  const startNotes=new Map<string,{note:AccountNote;at:number}>();
  const NOTE_TTL=600_000;
- server.handle(rpc.listAccounts,async(_,{paseo})=>controller.snapshot(paseo));
+ server.handle(rpc.listAccounts,async(_,{paseo})=>{latestPaseo=paseo;return controller.snapshot(paseo);});
  server.handle(rpc.addAccount,async({provider,label},{paseo})=>{await controller.ensureRuntime(paseo);return controller.add(provider,label);});
  server.handle(rpc.addApiKey,async({provider,label,key},{paseo})=>{await controller.ensureRuntime(paseo);return controller.addKey(provider,label,key);});
  server.handle(rpc.replaceApiKey,async({accountId,key},{paseo})=>{await controller.ensureRuntime(paseo);return controller.replaceKey(accountId,key);});
@@ -120,7 +131,7 @@ export default function contribute(server:PluginServerContext){
    const currentId=await controller.accountOf(paseo,agentId,target.provider,state),from=labelOf(state,currentId);
    if(!currentId||!from)throw new SwitchRefusal("This agent's account is not confirmed yet. Choose an account in the account switcher instead.");
    toId=target.id;
-   row={rowId,state:"offered",from,fromId:currentId,to:target.label,toId,resetsAt:null,error:null};
+   row={rowId,state:"offered",from,fromId:currentId,to:target.label,toId,...(target.kind==="apiKey"?{toPaid:true}:{}),resetsAt:null,error:null};
    // An offer made before the agent moved: switching now would leave an account the row never named.
    const stale=currentId===target.id?`The agent already runs on ${target.label}.`:fromId&&fromId!==currentId?`This offer is out of date: the agent now runs on ${from}.`:null;
    if(stale){await appendFailoverRow(paseo,agentId,{...row,state:"failed",error:stale});throw new SwitchRefusal(stale);}
@@ -130,7 +141,7 @@ export default function contribute(server:PluginServerContext){
   return{};
  });
  server.handle(rpc.setIntegration,({enabled},{paseo})=>controller.integration(paseo,enabled));
- server.handle(rpc.listUsage,async({visible},{paseo})=>{await controller.ensureRuntime(paseo);return{accounts:await controller.usage.list({visible}),checksOff:!await controller.usage.checksEnabled()};});
+ server.handle(rpc.listUsage,async({visible},{paseo})=>{latestPaseo=paseo;await controller.ensureRuntime(paseo);return{accounts:await controller.usage.list({visible}),checksOff:!await controller.usage.checksEnabled()};});
  server.handle(rpc.refreshUsage,async({accountId},{paseo})=>{await controller.ensureRuntime(paseo);return{accounts:await controller.usage.refresh(accountId),checksOff:!await controller.usage.checksEnabled()};});
  // Paseo's Usage view lists the managed accounts too; a daemon before 0.11 has no usage sources, and the Accounts screen still shows the same limits.
  registerPaseoUsage(server,controller);
@@ -140,6 +151,7 @@ export default function contribute(server:PluginServerContext){
   return {...request,env:{...request.env,[MODEL_ENV]:model}};
  });
  const removeHook=server.before("agent.session_open",async({request},{paseo})=>{
+  latestPaseo=paseo;
   await controller.ready;
   // Neither hint from the creation reaches the CLI, on this or any later session of the agent.
   const {[MODEL_ENV]:model,[ACCOUNT_ENV]:account,...env}=request.env;
@@ -169,6 +181,7 @@ export default function contribute(server:PluginServerContext){
   return {...request,env:{...env,...profile}};
  });
  const removeCreated=server.on("agent.created",async({agent},{paseo})=>{
+  latestPaseo=paseo;
   const pending=startNotes.get(agent.id);startNotes.delete(agent.id);
   if(pending)void appendAccountNote(paseo,agent.id,pending.note);
   await controller.observeAgentRegistration(agent.id);
@@ -179,8 +192,10 @@ export default function contribute(server:PluginServerContext){
  // A completed Claude turn is read again only when the last reading already shows the account used up, and not while
  // its paid extra usage has room: Claude then keeps answering past a full 5-hour window.
  const removeTurnEnded=server.on("agent.turn_ended",async({agent,turnId,outcome},{paseo})=>{
+  latestPaseo=paseo;
   const provider=agent.provider;
   if(provider!=="claude"&&provider!=="codex")return;
+  if(outcome.kind!=="canceled")void keyReturn.check(paseo,agent.id).catch(logReturnError);
   const completed=provider==="claude"&&outcome.kind==="completed";
   if(outcome.kind!=="failed"&&!completed)return;
   const rowId=`${FAILOVER_KIND}-${agent.id}-${turnId??Date.now()}`;
@@ -206,13 +221,14 @@ export default function contribute(server:PluginServerContext){
    const latest=await controller.store.read();
    if(settled(latest)||boundAccount(latest,agent.id,provider)!==fromId)return;
    const model=snapshot?.agent.runtimeInfo?.model||snapshot?.agent.model||null,now=Date.now();
-   const decision=failoverDecision({currentId:fromId,accounts:latest.accounts.filter(a=>a.provider===provider),usage,model,now});
+   const decision=failoverDecision({currentId:fromId,accounts:latest.accounts.filter(a=>a.provider===provider),usage,model,now,keys:latest.keyFallback[provider]&&latest.fallback[provider]});
    if(!decision)return;
    const offer=decision.kind==="offer"?latest.accounts.find(a=>a.id===decision.toId):undefined;
-   const row:FailoverRow={rowId,state:offer?"offered":"none",from,fromId,to:offer?.label??null,toId:offer?.id??null,resetsAt:decision.resetsAt,error:null};
-   if(row.toId&&latest.autoFailover[provider]&&guard.allow(agent.id,rowId,fromId,row.toId,now)){
+   const toPaid=offer?.kind==="apiKey";
+   const row:FailoverRow={rowId,state:offer?"offered":"none",from,fromId,to:offer?.label??null,toId:offer?.id??null,...(toPaid?{toPaid:true}:{}),resetsAt:decision.resetsAt,error:null};
+   if(row.toId&&latest.autoFailover[provider]&&guard.allow(agent.id,rowId,fromId,row.toId,now,toPaid)){
     // Recorded before the first await of the switch: the guard's check and record must not be split.
-    guard.record(agent.id,rowId,fromId,row.toId,now);
+    guard.record(agent.id,rowId,fromId,row.toId,now,toPaid);
     // The switch reloads the agent and waits for its launch, longer than Paseo waits for a hook; the row reports it.
     // A completed turn may have finished its work, so that switch does not ask the agent to continue.
     // switchOver logged any failure but a refusal already.
@@ -226,5 +242,5 @@ export default function contribute(server:PluginServerContext){
    await appendFailoverRow(paseo,agent.id,row);
   }catch(error){console.error(`Could not check whether agent ${agent.id} ran out of its account's limit: ${reason(error)}`);}
  });
- return async()=>{removeCreate();removeHook();removeCreated();removeTurnEnded();startNotes.clear();await controller.close();};
+ return async()=>{removeReading();removeCreate();removeHook();removeCreated();removeTurnEnded();startNotes.clear();await controller.close();};
 }
