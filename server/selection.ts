@@ -30,6 +30,7 @@ export function room(snapshot: UsageSnapshot | undefined, now: number): number |
 
 const isKey = (account: SelectionAccount) => account.kind === "apiKey";
 const signedIn = (account: SelectionAccount) => account.authStatus === "ready" && !account.loginToken;
+const keyEligible = (account: SelectionAccount) => (account.authStatus === "ready" || account.authStatus === "error") && !account.loginToken;
 
 function subscriptionContext(input: { accounts: readonly SelectionAccount[]; usage: readonly UsageSnapshot[]; model: string | null }) {
   const subs = input.accounts.filter(account => !isKey(account));
@@ -66,7 +67,7 @@ export function launchOrder(input: { defaultId: string; accounts: readonly Selec
     const keyAccounts = accounts.filter(isKey);
     const knownToAny = !!input.model && (known || keyAccounts.some(account => account.models?.includes(input.model!)));
     candidates = keyAccounts
-      .filter(account => signedIn(account) && (!input.model || !knownToAny || !account.models || account.models.includes(input.model)))
+      .filter(account => keyEligible(account) && (!input.model || !knownToAny || !account.models || account.models.includes(input.model)))
       .map(account => account.id);
   }
   return blocker(snapshotOf(defaultId), subModel, now) ? [...candidates, defaultId] : [defaultId, ...candidates];

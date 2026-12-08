@@ -503,6 +503,21 @@ describe("API key fallback and returnTo bookkeeping",()=>{
   expect(await binding("agent-1")).toMatchObject({launchAccountId:a.id,returnTo:null});
  });
 
+ it("retries an API key in error state during bindNewAgent and uses it if ready or falls through to default if still error",async()=>{
+  const {store,a,k,k2,binding,service}=await keyPool();
+  await store.change(r=>{
+   r.accounts.find(acc=>acc.id===k.id)!.authStatus="error";
+   r.accounts=r.accounts.filter(acc=>acc.id!==k2.id);
+  });
+  const readySvc=service({checkAccount:async()=>({authStatus:"ready"})});
+  await expect(readySvc.bindNewAgent("agent-recovered","claude")).resolves.toEqual({accountId:k.id,defaultId:a.id,reason:"key"});
+  expect(await binding("agent-recovered")).toMatchObject({launchAccountId:k.id,returnTo:a.id});
+
+  const stillErrorSvc=service({checkAccount:async id=>({authStatus:id===k.id?"error":"ready"})});
+  await expect(stillErrorSvc.bindNewAgent("agent-still-err","claude")).resolves.toEqual({accountId:a.id,defaultId:a.id,reason:null});
+  expect(await binding("agent-still-err")).toMatchObject({launchAccountId:a.id,returnTo:null});
+ });
+
  it("records where a failover to a key came from, preserves it across key switches, and clears it on any user switch",async()=>{
   const {store,a,b,k,k2,binding,service}=await keyPool();
   const svc=service();

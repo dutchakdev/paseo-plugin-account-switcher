@@ -109,10 +109,13 @@ describe("API keys in the order", () => {
     expect(launchOrder({ defaultId: "a", accounts: [ready("a"), key("k1", ["m-1"])],
       usage: [snapshot("a", [window(100)])], model: "alias", now, keys: true })).toEqual(["k1", "a"]);
   });
-  it("skips keys that are not ready or are signing in, and accepts keys without a model list", () => {
-    const badKey = { id: "k-bad", authStatus: "error", loginToken: null, kind: "apiKey" as const, models: ["m-2"] };
-    expect(launchOrder({ defaultId: "a", accounts: [ready("a"), badKey, key("k-any", null), key("k-other", ["m-1"])],
-      usage: [snapshot("a", [window(100)], { models: ["m-2"] })], model: "m-2", now, keys: true })).toEqual(["k-any", "a"]);
+  it("admits ready and unverified (error) keys, skips rejected/unknown/signing-in keys, and accepts keys without a model list", () => {
+    const errorKey = { id: "k-err", authStatus: "error", loginToken: null, kind: "apiKey" as const, models: ["m-2"] };
+    const rejectedKey = { id: "k-rej", authStatus: "needs_auth", loginToken: null, kind: "apiKey" as const, models: ["m-2"] };
+    const unknownKey = { id: "k-unk", authStatus: "unknown", loginToken: null, kind: "apiKey" as const, models: ["m-2"] };
+    const loginKey = { id: "k-login", authStatus: "ready", loginToken: "tok", kind: "apiKey" as const, models: ["m-2"] };
+    expect(launchOrder({ defaultId: "a", accounts: [ready("a"), errorKey, rejectedKey, unknownKey, loginKey, key("k-any", null), key("k-other", ["m-1"])],
+      usage: [snapshot("a", [window(100)], { models: ["m-2"] })], model: "m-2", now, keys: true })).toEqual(["k-err", "k-any", "a"]);
   });
   it("keeps subscription model detection independent of key model lists", () => {
     const input = { defaultId: "a", accounts: [ready("a"), key("k", ["m-2"])],
