@@ -2,6 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { mkdtemp, mkdir, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import TOML from "@iarna/toml";
 import { prepareProfile, buildAccountEnv, assertManagedCommand } from "../server/profiles";
 
 const roots: string[] = [];
@@ -119,4 +120,50 @@ it("preserves own Claude project trust and history while importing only ordinary
   metadata = JSON.parse(await readFile(join(home, ".claude.json"), "utf8"));
   expect(metadata.projects["/work"]).toMatchObject(ownProject);
   expect(metadata.projects["/own-only"]).toEqual({ lastSessionId: "kept" });
+});
+
+it("lets a Codex key profile log in with its key even when the source forces ChatGPT", async () => {
+  const root = await mkdtemp(join(tmpdir(), "profile-codex-key-")); roots.push(root);
+  const source = join(root, "source"); await mkdir(source);
+  const keyHome = join(root, "key"), subHome = join(root, "sub");
+  await writeFile(join(source, "config.toml"), [
+    'forced_login_method = "chatgpt"',
+    'model = "gpt-x"',
+    "",
+    "[profiles.work]",
+    'forced_login_method = "chatgpt"',
+    'model = "gpt-work"',
+    "",
+    "[profiles.plain]",
+    'model = "gpt-plain"',
+    "",
+  ].join("\n"));
+  await prepareProfile({ provider: "codex", home: keyHome, sourceHome: source, kind: "apiKey" });
+  const keyConfig = TOML.parse(await readFile(join(keyHome, "config.toml"), "utf8"));
+  expect(keyConfig).toMatchObject({
+    forced_login_method: "api",
+    model: "gpt-x",
+    cli_auth_credentials_store: "file",
+    profiles: {
+      work: { forced_login_method: "api", model: "gpt-work" },
+      plain: { model: "gpt-plain" },
+    },
+  });
+  expect((keyConfig.profiles as Record<string, Record<string, unknown>>).plain.forced_login_method).toBeUndefined();
+  await prepareProfile({ provider: "codex", home: subHome, sourceHome: source });
+  const subConfig = TOML.parse(await readFile(join(subHome, "config.toml"), "utf8"));
+  expect(subConfig.forced_login_method).toBe("chatgpt");
+  expect((subConfig.profiles as Record<string, Record<string, unknown>>).work.forced_login_method).toBe("chatgpt");
+
+  const emptySource = join(root, "empty-source"), emptyKeyHome = join(root, "empty-key"), emptySubHome = join(root, "empty-sub");
+  await mkdir(emptySource);
+  await prepareProfile({ provider: "codex", home: emptyKeyHome, sourceHome: emptySource, kind: "apiKey" });
+  await prepareProfile({ provider: "codex", home: emptySubHome, sourceHome: emptySource });
+  expect(TOML.parse(await readFile(join(emptyKeyHome, "config.toml"), "utf8")).forced_login_method).toBe("api");
+  expect(TOML.parse(await readFile(join(emptySubHome, "config.toml"), "utf8")).forced_login_method).toBeUndefined();
+
+  const badSource = join(root, "bad-source"), badKeyHome = join(root, "bad-key");
+  await mkdir(badSource);
+  await writeFile(join(badSource, "config.toml"), 'model_provider = "other"\n');
+  await expect(prepareProfile({ provider: "codex", home: badKeyHome, sourceHome: badSource, kind: "apiKey" })).rejects.toThrow(/provider or authentication/);
 });
