@@ -41,7 +41,7 @@ export class SwitchService {
  }
  /** `expected` is the account the caller showed or named; another client's later selection must not be applied in its place.
   * `switching` is told once the binding has started switching; a failure from then on is rolled back here. */
- async apply(agentId:string,expected?:string,switching?:()=>void):Promise<Binding>{
+ async apply(agentId:string,expected?:string,switching?:()=>void,returnTo:string|null=null):Promise<Binding>{
    if(this.applying.has(agentId))throw new SwitchRefusal("An account switch is already in progress.");
    this.applying.add(agentId);
    let previous:StoredBinding|undefined;
@@ -65,7 +65,7 @@ export class SwitchService {
      switching?.();
      await this.deps.reload(agentId);
      if(!await confirmLaunch(store.root,agentId,target.id,token,this.receiptTimeoutMs))throw new SwitchRefusal("The new account did not confirm its launch.");
-     return await store.change(r=>{const b=r.bindings.find(b=>b.agentId===agentId);if(!r.integration.enabled||!b||b.launchToken!==token)throw new SwitchRefusal("The account switch state changed.");b.currentAccountId=target.id;b.pendingAccountId=null;b.status="ready";b.error=null;b.launchToken=null;b.registrationObserved=true;return BindingSchema.parse(b);});
+     return await store.change(r=>{const b=r.bindings.find(b=>b.agentId===agentId);if(!r.integration.enabled||!b||b.launchToken!==token)throw new SwitchRefusal("The account switch state changed.");b.currentAccountId=target.id;b.pendingAccountId=null;b.status="ready";b.error=null;b.launchToken=null;b.registrationObserved=true;b.returnTo=returnTo;return BindingSchema.parse(b);});
    } catch(error) {
      if(previous){
        const rollback=previous,rollbackToken=randomUUID();
@@ -88,10 +88,14 @@ export class SwitchService {
   * row's button, the automatic switch). A refusal before the binding starts switching puts the agent's selection back
   * as it was and drops a binding this call created, so no selection the user never made is left pending. */
  async switchTo(agentId:string,accountId:string):Promise<Binding>{
-   const {store}=this.deps,before=(await store.read()).bindings.find(b=>b.agentId===agentId);
+   const {store}=this.deps,state=await store.read(),before=state.bindings.find(b=>b.agentId===agentId);
    const prepared=await this.prepare(agentId,accountId);
+   const target=state.accounts.find(a=>a.id===accountId);
+   const current=prepared.currentAccountId?state.accounts.find(a=>a.id===prepared.currentAccountId):undefined;
+   const priorReturnTo=before?.provider===prepared.provider?before.returnTo:null;
+   const returnTo=target?.kind==="apiKey"?(current&&current.kind!=="apiKey"?current.id:priorReturnTo):null;
    let started=false;
-   try{return await this.apply(agentId,accountId,()=>{started=true;});}
+   try{return await this.apply(agentId,accountId,()=>{started=true;},returnTo);}
    catch(error){
      // Only a binding exactly as `prepare` left it is put back; anything else is a newer choice of another client.
      if(!started)await store.change(r=>{
@@ -104,7 +108,7 @@ export class SwitchService {
    }
  }
  /** Binds a new agent to the default account, or to the next usable one when provider data shows the default would fail. */
- async bindNewAgent(agentId:string,provider:Provider,model:string|null=null,requested:string|null=null):Promise<{accountId:string;defaultId:string|null;reason:Blocker|"sign-in"|"unverified"|"requested"|null}|undefined>{
+ async bindNewAgent(agentId:string,provider:Provider,model:string|null=null,requested:string|null=null):Promise<{accountId:string;defaultId:string|null;reason:Blocker|"sign-in"|"unverified"|"requested"|"key"|null}|undefined>{
    const state=await this.deps.store.read();
    if(requested!==null)return this.bindRequested(state,agentId,provider,requested);
    if(!state.integration.enabled||!state.integration.providers.includes(provider)||state.bindings.some(b=>b.agentId===agentId))return;
@@ -116,20 +120,21 @@ export class SwitchService {
    const evidence={defaultId:selected,accounts:state.accounts.filter(a=>a.provider===provider),usage,model,now:Date.now()};
    let chosen:string|undefined,defaultStatus:string|undefined;
    // With fallback off the default is binding, as before 0.7: the agent starts there or not at all.
-   for(const id of state.fallback[provider]?launchOrder(evidence):[selected]){
+   for(const id of state.fallback[provider]?launchOrder({...evidence,keys:state.keyFallback[provider]}):[selected]){
      const {authStatus}=await this.deps.checkAccount(id);
      if(id===selected)defaultStatus=authStatus;
      if(authStatus==="ready"){chosen=id;break;}
    }
    if(!chosen)throw new SwitchRefusal("The default account requires authentication. Sign in or select another default account.");
+   const chosenKey=accountFrom(state,chosen).kind==="apiKey";
    // Only the official probe's `needs_auth` means sign-in; a timeout or an unknown answer is reported as unverified.
-   const reason=chosen===selected?null:defaultBlocker(evidence)??(defaultStatus==="needs_auth"?"sign-in":"unverified");
+   const reason=chosen===selected?null:chosenKey?"key":defaultBlocker(evidence)??(defaultStatus==="needs_auth"?"sign-in":"unverified");
    if(reason)console.log(`New agent ${agentId}: the default ${provider} account would fail (${reason}); starting on account ${chosen}.`);
    const bound=await this.deps.store.change(r=>{
      if(!r.integration.enabled||!r.integration.providers.includes(provider)||r.bindings.some(b=>b.agentId===agentId))return;
      if(r.defaults[provider]!==selected)throw new SwitchRefusal("The default account changed; create the agent again.");
      if(accountFrom(r,chosen).loginToken)throw new SwitchRefusal("Account sign-in is still in progress.");
-     r.bindings.push({agentId,provider,currentAccountId:null,pendingAccountId:null,launchAccountId:chosen,launchToken:randomUUID(),status:"ready",error:null,registrationObserved:false,boundAt:new Date().toISOString(),returnTo:null});
+     r.bindings.push({agentId,provider,currentAccountId:null,pendingAccountId:null,launchAccountId:chosen,launchToken:randomUUID(),status:"ready",error:null,registrationObserved:false,boundAt:new Date().toISOString(),returnTo:chosenKey?selected:null});
      return true;
    });
    return bound?{accountId:chosen,defaultId:selected,reason}:undefined;

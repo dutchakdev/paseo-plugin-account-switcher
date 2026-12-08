@@ -456,3 +456,85 @@ describe("an account named when the agent is created",()=>{
   expect((await launched(store,"bound"))?.launchAccountId).toBe(target.id);
  });
 });
+
+describe("API key fallback and returnTo bookkeeping",()=>{
+ const later=new Date(Date.now()+3_600_000).toISOString();
+ const usedUp=(accountId:string)=>({accountId,provider:"claude" as const,status:"ok" as const,plan:null,
+  windows:[{id:"primary",label:"5 hours",usedPercent:100,windowDurationMins:300,resetsAt:later,scope:"account" as const}],fetchedAt:later,checkedAt:later,nextRetryAt:null,error:null});
+ async function keyPool(){
+  const {store}=await fixture();
+  const a=await store.add("claude","Work");
+  const b=await store.add("claude","Personal");
+  const k=await store.add("claude","Backup","apiKey");
+  const k2=await store.add("claude","Backup 2","apiKey");
+  await store.change(r=>{
+   r.defaults.claude=a.id;
+   r.keyFallback.claude=true;
+   for(const account of r.accounts)account.authStatus="ready";
+  });
+  const binding=async(agentId:string)=>(await store.read()).bindings.find(item=>item.agentId===agentId);
+  const service=(overrides:Partial<Omit<SwitchDependencies,"store">>={})=>
+   makeService(store,{inspect:async()=>({provider:"claude",busy:false,archived:false}),usage:async()=>[usedUp("system-claude"),usedUp(a.id),usedUp(b.id)],...overrides});
+  return {store,a,b,k,k2,binding,service};
+ }
+
+ it("starts a new agent on a key when every subscription ran out, and remembers the default to return to",async()=>{
+  const {a,k,binding,service}=await keyPool();
+  const bound=await service().bindNewAgent("agent-1","claude");
+  expect(bound).toMatchObject({accountId:k.id,defaultId:a.id,reason:"key"});
+  expect(await binding("agent-1")).toMatchObject({launchAccountId:k.id,returnTo:a.id});
+ });
+
+ it("does not start on a key when keyFallback or fallback is off",async()=>{
+  const {store,a,binding,service}=await keyPool();
+  await store.change(r=>{r.keyFallback.claude=false;});
+  expect(await service().bindNewAgent("key-off","claude")).toEqual({accountId:a.id,defaultId:a.id,reason:null});
+  expect(await binding("key-off")).toMatchObject({launchAccountId:a.id,returnTo:null});
+  await store.change(r=>{r.keyFallback.claude=true;r.fallback.claude=false;});
+  expect(await service().bindNewAgent("fallback-off","claude")).toEqual({accountId:a.id,defaultId:a.id,reason:null});
+  expect(await binding("fallback-off")).toMatchObject({launchAccountId:a.id,returnTo:null});
+ });
+
+ it("does not start on a key whose check fails",async()=>{
+  const {a,k,k2,binding,service}=await keyPool();
+  const checkAccount=vi.fn(async(id:string)=>({authStatus:id===k.id||id===k2.id?"error":"ready"}));
+  expect((await service({checkAccount}).bindNewAgent("agent-1","claude"))?.accountId).toBe(a.id);
+  expect(checkAccount.mock.calls.map(([id])=>id)).toEqual([k.id,k2.id,a.id]);
+  expect(await binding("agent-1")).toMatchObject({launchAccountId:a.id,returnTo:null});
+ });
+
+ it("records where a failover to a key came from, preserves it across key switches, and clears it on any user switch",async()=>{
+  const {store,a,b,k,k2,binding,service}=await keyPool();
+  const svc=service();
+  await svc.prepare("agent-1",a.id);
+  await svc.apply("agent-1",a.id);
+  await svc.switchTo("agent-1",k.id);
+  expect((await binding("agent-1"))?.returnTo).toBe(a.id);
+  // Switching from one key to another keeps the subscription it originally came from.
+  await svc.switchTo("agent-1",k2.id);
+  expect((await binding("agent-1"))?.returnTo).toBe(a.id);
+  // A user's Apply clears returnTo.
+  await svc.prepare("agent-1",b.id);
+  await svc.apply("agent-1",b.id);
+  expect((await binding("agent-1"))?.returnTo).toBeNull();
+  // A user's Apply onto a key also clears returnTo.
+  await svc.switchTo("agent-1",k.id);
+  expect((await binding("agent-1"))?.returnTo).toBe(b.id);
+  await svc.prepare("agent-1",k2.id);
+  await svc.apply("agent-1",k2.id);
+  expect((await binding("agent-1"))?.returnTo).toBeNull();
+  // Returning via switchTo to a subscription clears returnTo.
+  await store.change(r=>{r.bindings.find(item=>item.agentId==="agent-1")!.returnTo=b.id;});
+  await svc.switchTo("agent-1",a.id);
+  expect((await binding("agent-1"))?.returnTo).toBeNull();
+  // An unbound agent failing over to a key records the system subscription it ran on.
+  await svc.switchTo("unbound-agent",k.id);
+  expect(await binding("unbound-agent")).toMatchObject({currentAccountId:k.id,returnTo:"system-claude"});
+ });
+
+ it("keeps an agent named onto a key at creation off the return list",async()=>{
+  const {a,k,binding,service}=await keyPool();
+  expect(await service().bindNewAgent("agent-2","claude",null,"Backup")).toEqual({accountId:k.id,defaultId:a.id,reason:"requested"});
+  expect((await binding("agent-2"))?.returnTo).toBeNull();
+ });
+});
