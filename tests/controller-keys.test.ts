@@ -305,6 +305,118 @@ describe("AccountController API key lifecycle", () => {
     expect(accountFrom(await controller.store.read(), second.id).identityKey).toBe(keyIdentity(KEY2));
   });
 
+  it("serialises concurrent replaceKey of two accounts with the same new key and keeps the loser's old secret", async () => {
+    const { controller, root } = await start();
+    const first = await controller.addKey("claude", "First", KEY);
+    const second = await controller.addKey("claude", "Second", KEY2);
+
+    // Hold both verifications until both have entered replaceKey so they race on the same new key.
+    let checksStarted = 0;
+    let releaseChecks!: () => void;
+    const bothChecking = new Promise<void>(resolve => { releaseChecks = resolve; });
+    check.mockImplementation(async () => {
+      if (++checksStarted === 2) releaseChecks();
+      await bothChecking;
+      return { status: "ready", models: ["m-new"] };
+    });
+
+    const results = await Promise.allSettled([
+      controller.replaceKey(first.id, KEY3),
+      controller.replaceKey(second.id, KEY3),
+    ]);
+    const fulfilled = results.filter(r => r.status === "fulfilled");
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0].reason as Error).message).toMatch(/^This key is already added as (First|Second)\.$/);
+
+    const firstWon = results[0].status === "fulfilled";
+    expect(await readKeyFile(root, first.id)).toBe(firstWon ? KEY3 : KEY);
+    expect(await readKeyFile(root, second.id)).toBe(firstWon ? KEY2 : KEY3);
+  });
+
+  it("serialises concurrent addKey of the same key so only one account is created", async () => {
+    const { controller, root } = await start();
+    let checksStarted = 0;
+    let releaseChecks!: () => void;
+    const bothChecking = new Promise<void>(resolve => { releaseChecks = resolve; });
+    check.mockImplementation(async () => {
+      if (++checksStarted === 2) releaseChecks();
+      await bothChecking;
+      return { status: "ready", models: ["m-1"] };
+    });
+
+    const results = await Promise.allSettled([
+      controller.addKey("claude", "First", KEY),
+      controller.addKey("claude", "Second", KEY),
+    ]);
+    const fulfilled = results.filter(r => r.status === "fulfilled");
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0].reason as Error).message).toMatch(/^This key is already added as (First|Second)\.$/);
+    const keyAccounts = (await controller.store.read()).accounts.filter(a => a.kind === "apiKey");
+    expect(keyAccounts).toHaveLength(1);
+    expect(await readdir(join(root, "keys"))).toEqual([keyAccounts[0].id]);
+  });
+
+  it("removes the Claude key file when commit fails after writeKeyFile and preserves the original error if rollback throws", async () => {
+    const { controller, root } = await start();
+    const realChange = controller.store.change.bind(controller.store);
+    let changeCalls = 0;
+    vi.spyOn(controller.store, "change").mockImplementation(async operation => {
+      changeCalls++;
+      // 1st change is store.add; 2nd change is the commit after writeKeyFile.
+      if (changeCalls === 2) throw new Error("commit boom");
+      return realChange(operation);
+    });
+
+    await expect(controller.addKey("claude", "Backup", KEY)).rejects.toThrow("commit boom");
+    expect((await controller.store.read()).accounts.filter(a => a.kind === "apiKey")).toEqual([]);
+    expect(await readdir(join(root, "keys")).catch(() => [])).toEqual([]);
+
+    // If rollback itself throws, log one clean line without paths/key and rethrow the original error.
+    vi.restoreAllMocks();
+    const errLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    const realChange2 = controller.store.change.bind(controller.store);
+    let changeCalls2 = 0;
+    vi.spyOn(controller.store, "change").mockImplementation(async operation => {
+      changeCalls2++;
+      if (changeCalls2 === 2) throw new Error("original commit failure");
+      if (changeCalls2 === 3) throw new Error("rollback store failure");
+      return realChange2(operation);
+    });
+    try {
+      await expect(controller.addKey("claude", "Backup2", KEY2)).rejects.toThrow("original commit failure");
+      expect(errLog).toHaveBeenCalledTimes(1);
+      const logged = String(errLog.mock.calls[0]?.[0]);
+      expect(logged).not.toContain(root);
+      expectNoKeyPart(logged, KEY2);
+    } finally {
+      errLog.mockRestore();
+    }
+  });
+
+  it("restores the previous Claude key file and Codex auth.json when replaceKey commit fails", async () => {
+    const { controller, root } = await start();
+    const claudeKey = await controller.addKey("claude", "Claude Backup", KEY);
+    const codexKey = await controller.addKey("codex", "Codex Backup", KEY);
+    const codexStored = accountFrom(await controller.store.read(), codexKey.id);
+    const originalAuth = JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: KEY });
+    await writeFile(join(codexStored.home, "auth.json"), originalAuth, { mode: 0o600 });
+    writeCodexKey.mockImplementation(async (_cmd, env, newKey) => {
+      await writeFile(join(env.CODEX_HOME!, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: newKey }), { mode: 0o600 });
+    });
+
+    const changeSpy = vi.spyOn(controller.store, "change").mockRejectedValueOnce(new Error("claude commit failed"));
+    await expect(controller.replaceKey(claudeKey.id, KEY2)).rejects.toThrow("claude commit failed");
+    expect(await readKeyFile(root, claudeKey.id)).toBe(KEY);
+
+    changeSpy.mockRejectedValueOnce(new Error("codex commit failed"));
+    await expect(controller.replaceKey(codexKey.id, KEY2)).rejects.toThrow("codex commit failed");
+    expect(await readFile(join(codexStored.home, "auth.json"), "utf8")).toBe(originalAuth);
+  });
+
   it("checks a Claude key against the provider and keeps its models on a failed check", async () => {
     const { controller, root } = await start();
     const key = await controller.addKey("claude", "Backup", KEY);

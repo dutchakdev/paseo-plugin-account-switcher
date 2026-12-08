@@ -8,7 +8,8 @@ import type { PaseoApi } from "./paseo-api";
 import { AccountSchema, missingCli, type Account, type LoginSession, type Provider, type UsageSnapshot } from "../shared/contracts";
 import { AccountStore, accountFrom, boundAccount, type Registry, type StoredAccount, type StoredBinding } from "./store";
 import { buildAccountEnv, prepareProfile } from "./profiles";
-import { checkApiKey, keyHint, keyIdentity, readCodexKey, readKeyFile, removeKeyFile, writeCodexKey, writeKeyFile } from "./api-keys";
+import { checkApiKey, keyFile, keyHint, keyIdentity, readCodexKey, readKeyFile, removeKeyFile, writeCodexKey, writeKeyFile } from "./api-keys";
+import { atomicWrite, isMissing } from "./files";
 import { accountCommand, accountEnvironment, launchLogin, probeAccount, removeAccountCredentials } from "./auth";
 import { installIntegration, restoreIntegration, writeLaunchers, prepareRuntime, reconcileIntegration } from "./integration";
 import { SwitchRefusal, SwitchService } from "./switching";
@@ -56,6 +57,12 @@ export class AccountController {
  private readonly logins:LoginSessions;
  private readonly keyDependencies:{check:typeof checkApiKey;writeCodexKey:typeof writeCodexKey};
  private readonly readingListeners=new Set<(snapshot:UsageSnapshot)=>void>();
+ private keyOps:Promise<unknown>=Promise.resolve();
+ private serializeKeyOp<T>(operation:()=>Promise<T>):Promise<T>{
+  const task=this.keyOps.catch(()=>{}).then(operation);
+  this.keyOps=task;
+  return task;
+ }
  constructor(root=join(process.env.PASEO_HOME||join(homedir(),".paseo"),"account-switcher"),loginDependencies:Omit<LoginDependencies,"finish">={},keyDependencies:Partial<{check:typeof checkApiKey;writeCodexKey:typeof writeCodexKey}>={}) {
   this.store=new AccountStore(root);
   this.keyDependencies={check:keyDependencies.check??checkApiKey,writeCodexKey:keyDependencies.writeCodexKey??writeCodexKey};
@@ -176,31 +183,36 @@ export class AccountController {
    const state=await this.store.read(), account=accountFrom(state,id);
    if(!state.available[account.provider])throw new Error(missingCli(account.provider));
    if(account.kind==="apiKey"){
-    const raw=account.provider==="claude"?await readKeyFile(this.store.root,account.id):await readCodexKey(account.home);
-    const key=raw?.trim()||null;
-    if(!key){
+    return this.serializeKeyOp(async()=>{
+     const currentState=await this.store.read(),latest=accountFrom(currentState,id);
+     if(latest.kind!=="apiKey")return latest;
+     if(!currentState.available[latest.provider])throw new Error(missingCli(latest.provider));
+     const raw=latest.provider==="claude"?await readKeyFile(this.store.root,latest.id):await readCodexKey(latest.home);
+     const key=raw?.trim()||null;
+     if(!key){
+      return this.store.change(r=>{
+       const current=accountFrom(r,id);
+       if(current.generation!==latest.generation)return current;
+       current.authStatus="needs_auth";
+       return current;
+      });
+     }
+     const result=await this.keyDependencies.check(latest.provider,key);
      return this.store.change(r=>{
       const current=accountFrom(r,id);
-      if(current.generation!==account.generation)return current;
-      current.authStatus="needs_auth";
+      if(current.generation!==latest.generation)return current;
+      if(result.status==="ready"){
+       current.authStatus="ready";
+       current.models=result.models;
+       const identity=keyIdentity(key);
+       if(current.identityKey!==identity){current.identityKey=identity;current.keyHint=keyHint(key);current.generation++;}
+      }else if(result.status==="rejected"){
+       current.authStatus="needs_auth";
+      }else{
+       current.authStatus="error";
+      }
       return current;
      });
-    }
-    const result=await this.keyDependencies.check(account.provider,key);
-    return this.store.change(r=>{
-     const current=accountFrom(r,id);
-     if(current.generation!==account.generation)return current;
-     if(result.status==="ready"){
-      current.authStatus="ready";
-      current.models=result.models;
-      const identity=keyIdentity(key);
-      if(current.identityKey!==identity){current.identityKey=identity;current.keyHint=keyHint(key);current.generation++;}
-     }else if(result.status==="rejected"){
-      current.authStatus="needs_auth";
-     }else{
-      current.authStatus="error";
-     }
-     return current;
     });
    }
    if(account.loginToken)throw new Error("Finish signing in, then click “Check sign-in”.");
@@ -276,32 +288,41 @@ export class AccountController {
   if(!(await this.store.read()).available[provider])throw new Error(missingCli(provider));
   const models=await this.verifyApiKey(provider,trimmed);
   const identity=keyIdentity(trimmed);
-  const duplicate=(await this.store.read()).accounts.find(a=>a.provider===provider&&a.identityKey===identity);
-  if(duplicate)throw new Error(`This key is already added as ${duplicate.label}.`);
-  const account=await this.store.add(provider,label,"apiKey");
-  try{
-   const state=await this.store.read();
-   await prepareProfile({provider,home:account.home,sourceHome:state.sourceHomes[provider],sourceEnvironment:state.sourceEnvironment[provider],kind:"apiKey"});
-   await this.storeApiKey(provider,account,state,trimmed);
-   return await this.store.change(r=>{
-    const conflict=r.accounts.find(a=>a.id!==account.id&&a.provider===provider&&a.identityKey===identity);
-    if(conflict)throw new Error(`This key is already added as ${conflict.label}.`);
-    const current=accountFrom(r,account.id);
-    current.identityKey=identity;
-    current.keyHint=keyHint(trimmed);
-    current.models=models;
-    current.plan="API key";
-    current.email=null;
-    current.authStatus="ready";
-    return AccountSchema.parse(current);
-   });
-  }catch(error){
-   await this.store.remove(account.id,async()=>{
-    await removeKeyFile(this.store.root,account.id);
-    await rm(dirname(account.home),{recursive:true,force:true});
-   });
-   throw error;
-  }
+  return this.serializeKeyOp(async()=>{
+   const initial=await this.store.read();
+   if(!initial.available[provider])throw new Error(missingCli(provider));
+   const duplicate=initial.accounts.find(a=>a.provider===provider&&a.identityKey===identity);
+   if(duplicate)throw new Error(`This key is already added as ${duplicate.label}.`);
+   const account=await this.store.add(provider,label,"apiKey");
+   try{
+    const state=await this.store.read();
+    await prepareProfile({provider,home:account.home,sourceHome:state.sourceHomes[provider],sourceEnvironment:state.sourceEnvironment[provider],kind:"apiKey"});
+    await this.storeApiKey(provider,account,state,trimmed);
+    return await this.store.change(r=>{
+     const conflict=r.accounts.find(a=>a.id!==account.id&&a.provider===provider&&a.identityKey===identity);
+     if(conflict)throw new Error(`This key is already added as ${conflict.label}.`);
+     const current=accountFrom(r,account.id);
+     current.identityKey=identity;
+     current.keyHint=keyHint(trimmed);
+     current.models=models;
+     current.plan="API key";
+     current.email=null;
+     current.authStatus="ready";
+     return AccountSchema.parse(current);
+    });
+   }catch(error){
+    let rollbackFailed=false;
+    for(const step of [
+     ()=>removeKeyFile(this.store.root,account.id),
+     ()=>rm(dirname(account.home),{recursive:true,force:true}),
+     ()=>this.store.remove(account.id),
+    ]){
+     try{await step();}catch{rollbackFailed=true;}
+    }
+    if(rollbackFailed)console.error("Could not roll back failed API key addition.");
+    throw error;
+   }
+  });
  }
  async replaceKey(id:string,key:string):Promise<Account>{
   await this.ready;
@@ -311,22 +332,43 @@ export class AccountController {
   if(!initial.available[account.provider])throw new Error(missingCli(account.provider));
   const models=await this.verifyApiKey(account.provider,trimmed);
   const identity=keyIdentity(trimmed);
-  const state=await this.store.read(),current=accountFrom(state,id);
-  if(current.kind!=="apiKey")throw new Error("Only an API key can be replaced.");
-  const duplicate=state.accounts.find(a=>a.id!==id&&a.provider===current.provider&&a.identityKey===identity);
-  if(duplicate)throw new Error(`This key is already added as ${duplicate.label}.`);
-  await this.storeApiKey(current.provider,current,state,trimmed);
-  return this.store.change(r=>{
-   const updated=accountFrom(r,id);
-   if(updated.kind!=="apiKey")throw new Error("Only an API key can be replaced.");
-   const conflict=r.accounts.find(a=>a.id!==id&&a.provider===updated.provider&&a.identityKey===identity);
-   if(conflict)throw new Error(`This key is already added as ${conflict.label}.`);
-   updated.identityKey=identity;
-   updated.keyHint=keyHint(trimmed);
-   updated.models=models;
-   updated.authStatus="ready";
-   updated.generation++;
-   return AccountSchema.parse(updated);
+  return this.serializeKeyOp(async()=>{
+   const state=await this.store.read(),current=accountFrom(state,id);
+   if(current.kind!=="apiKey")throw new Error("Only an API key can be replaced.");
+   if(!state.available[current.provider])throw new Error(missingCli(current.provider));
+   const duplicate=state.accounts.find(a=>a.id!==id&&a.provider===current.provider&&a.identityKey===identity);
+   if(duplicate)throw new Error(`This key is already added as ${duplicate.label}.`);
+   const secretPath=current.provider==="claude"?keyFile(this.store.root,current.id):join(current.home,"auth.json");
+   let previousSecret:Buffer|"absent";
+   try{
+    previousSecret=await readFile(secretPath);
+   }catch(error){
+    if(isMissing(error))previousSecret="absent";
+    else throw error;
+   }
+   try{
+    await this.storeApiKey(current.provider,current,state,trimmed);
+    return await this.store.change(r=>{
+     const updated=accountFrom(r,id);
+     if(updated.kind!=="apiKey")throw new Error("Only an API key can be replaced.");
+     const conflict=r.accounts.find(a=>a.id!==id&&a.provider===updated.provider&&a.identityKey===identity);
+     if(conflict)throw new Error(`This key is already added as ${conflict.label}.`);
+     updated.identityKey=identity;
+     updated.keyHint=keyHint(trimmed);
+     updated.models=models;
+     updated.authStatus="ready";
+     updated.generation++;
+     return AccountSchema.parse(updated);
+    });
+   }catch(error){
+    try{
+     if(previousSecret==="absent")await rm(secretPath,{force:true});
+     else await atomicWrite(secretPath,previousSecret,0o600);
+    }catch{
+     console.error("Could not restore previous API key after failed replacement.");
+    }
+    throw error;
+   }
   });
  }
  async setKeyFallback(provider:Provider,enabled:boolean):Promise<void>{
