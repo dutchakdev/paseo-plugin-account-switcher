@@ -423,4 +423,47 @@ describe("usage service", () => {
       await restored.close();
     } finally {await rm(directory,{recursive:true,force:true});}
   });
+  it("tells a listener about each stored reading, and survives a throwing one", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onReading = vi.fn(() => { throw new Error("listener"); });
+    const service = createUsageService({ getAccounts: async () => [account], fetchUsage: async () => result, onReading });
+    try {
+      await service.refresh("a");
+      expect(onReading).toHaveBeenCalledTimes(1);
+      expect(onReading).toHaveBeenCalledWith(expect.objectContaining({ accountId: "a", status: "ok" }));
+      expect((await service.list()).find(s => s.accountId === "a")?.status).toBe("ok");
+      expect(error).toHaveBeenCalledWith("Usage listener failed: listener");
+    } finally {
+      error.mockRestore();
+      await service.close();
+    }
+  });
+  it("does not tell the listener about unavailable, stale, or needs_auth snapshots", async () => {
+    let now = 0;
+    let mode: "unavailable" | "ok" | "stale" | "needs_auth" = "unavailable";
+    const onReading = vi.fn();
+    const service = createUsageService({
+      getAccounts: async () => [account],
+      now: () => now,
+      onReading,
+      fetchUsage: async () => {
+        if (mode === "ok") return result;
+        if (mode === "needs_auth") throw new UsageError("needs_auth", "missing");
+        throw new UsageError("unavailable", "network");
+      },
+    });
+    try {
+      await service.refresh("a");
+      expect(onReading).not.toHaveBeenCalled();
+      now += 600_000; mode = "ok";
+      await service.refresh("a");
+      expect(onReading).toHaveBeenCalledTimes(1);
+      mode = "stale";
+      await service.refresh("a");
+      expect(onReading).toHaveBeenCalledTimes(1);
+      now += 600_000; mode = "needs_auth";
+      await service.refresh("a");
+      expect(onReading).toHaveBeenCalledTimes(1);
+    } finally { await service.close(); }
+  });
 });

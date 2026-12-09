@@ -10,7 +10,7 @@ Use a macOS or Linux daemon, Paseo **0.11.0 or newer** on both daemon and client
 
 Install the official `paseo` CLI and at least one of `claude` or `codex` for the daemon's operating-system user. Applying an account reloads the agent with the CLI Paseo names in `PASEO_CLI`, which the desktop app sets to its bundled CLI, or, when that is unset or cannot start, with `paseo` from the daemon's PATH. Each provider CLI you want to use must be discoverable through the daemon's PATH or its configured Paseo provider command. A provider whose CLI is missing gets no launcher: Accounts says so and hides its **Current CLI** account. After installing it, reload the plugin, then select **Enable** in that provider's section if switching is already on for the other.
 
-Existing CLI subscription sign-ins appear as **Current CLI** accounts. You can add isolated accounts through Paseo after installation. API keys, alternate API providers, and conflicting authentication or endpoint overrides are unsupported; the plugin reports them instead of assuming which account they represent.
+Existing CLI subscription sign-ins appear as **Current CLI** accounts. After installation you can add isolated subscription accounts and optional official Anthropic or OpenAI API keys through Accounts. Alternate API providers, custom base URLs, and host-environment API key or authentication overrides are unsupported; the plugin refuses environment overrides rather than assuming which account they represent.
 
 Enable **Settings → Plugins → Enable plugins** on the target host. Paseo plugins are trusted, unsandboxed code. Installing this plugin and its dependencies grants them the daemon user's access, including files, processes, credentials, and network services.
 
@@ -78,6 +78,32 @@ Use the same `--host` value for subsequent management commands. If Accounts is a
 
 For remote sign-in, use **Device code** for Codex. Codex's **In browser** mode needs a browser on the daemon computer because its callback uses localhost. Claude's manual authorization-code flow can be completed from another device.
 
+## Add an API key
+
+Official Anthropic and OpenAI API keys can be added as reserve accounts alongside your subscriptions. Keys are checked against the official `/v1/models` endpoints only (`https://api.anthropic.com/v1/models` and `https://api.openai.com/v1/models`); custom base URLs and third-party endpoints are not supported.
+
+1. Open **Accounts**, find the **Claude** or **Codex · ChatGPT** section, and select **Add API key**.
+2. Enter a name (for example, `Backup`), paste your official API key (such as a key in `sk-test-FAKE…` form), and select **Add**. The plugin verifies the key before saving it; adding the same key twice for one provider is refused.
+3. Optional: to use the key automatically as a reserve when every signed-in subscription is used up, turn on **Continue on an API key** under **When every subscription is used up**. This switch is off by default and is disabled while **Always use the default** is on. If you also want running chats to move onto the key without clicking, set **When a limit runs out during a chat** to **Switch automatically**.
+
+Where keys are stored on the daemon:
+
+- **Claude:** `<plugin data dir>/keys/<account id>` with mode `0600` inside a `0700` directory. The launcher injects the key only as `ANTHROPIC_API_KEY` when starting the CLI.
+- **Codex:** passed over stdin to `codex login --with-api-key` and stored in that key profile's `auth.json` (its file mode is set by the Codex CLI), whose `config.toml` sets `forced_login_method = "api"`.
+
+Keys stay on the daemon, never appear in limits, the usage monitor, or Paseo's Usage view, and cannot be set as the provider default. Key cards provide **Check**, **Replace key** (keeps bindings; running agents use the new key from their next start), **Rename**, and **Remove** (switch bound agents away first; deletes the saved key file and profile).
+
+An agent moved onto a key through new-agent fallback, a failover row button, or automatic failover moves back to a subscription once a limits reading shows one has room—at the end of its turn or when the new reading arrives—without sending **Continue.** An agent you put on a key yourself (**Apply**, `/account`, or at creation) stays on the key. After a daemon restart, returns wait until Paseo next calls the plugin (an agent hook or an open Accounts or Usage view), so an idle key agent can spend one turn on the key before it returns. **Continue on an API key** needs a default account for the provider and is unavailable until one is chosen.
+
+### Set a spend limit
+
+API keys bill a card per token once any monthly credits are used up. Account Switcher cannot read your credit balance or money spent and does not enforce a spend cap, so the provider's own limit is the only guard. Set it before turning on **Continue on an API key** (or switching a chat to a key). The **Add API key** and **Replace key** forms include an **Open spend limits** link to the provider's page.
+
+- **Claude.** In the [Claude Console](https://platform.claude.com/spending/spend-limits), open **Spend limits**, choose **Monthly spend limit**, then **Set limit** (or **Adjust limit**). When usage reaches it, the API rejects requests (HTTP 400, "You have reached your specified API usage limits"). Anthropic notes that a limit on the default workspace might not count or stop some usage; the organization limit applies to all usage.
+- **OpenAI.** On the [OpenAI Platform limits page](https://platform.openai.com/settings/organization/limits), enter a monthly spend limit **and turn on Enforce a hard limit**. A limit alone does not make requests fail, and spend alerts never do. Limits exist per organization, per project, and per API key (set a hard limit on the key at [API keys](https://platform.openai.com/api-keys)).
+
+Set the limit to the amount you are willing to spend (for example, your monthly credit allowance). Enforcement is not instantaneous, so recorded spend can slightly exceed the limit. When the limit stops a key, the chat shows the provider's own error; there is no automatic failover away from a key.
+
 ## Update
 
 Finish or cancel active sign-ins first: reloading the plugin stops its background sign-in processes.
@@ -134,7 +160,8 @@ paseo plugin enable account-switcher --host 127.0.0.1:6767
 | Accounts is missing | Confirm the selected host, Paseo 0.11.0 or newer (including beta releases after 0.11.0) on the app and daemon, the global plugin switch, and `running` status. |
 | Provider CLI not found | Neither CLI was found. Check the installations and the daemon user's PATH or configured provider commands. A terminal shell's PATH can differ from a background daemon's. |
 | A provider says its CLI was not found | That provider is skipped; the other keeps working. Install its CLI or configure its command, reload the plugin, then select **Enable** in its section. |
-| Authentication override error | Check provider settings, CLI arguments, and the daemon environment for API keys, custom endpoints, or alternate providers. Use subscription authentication for this plugin. Do not paste secret values into a report. |
+| Authentication override error | Check provider settings, CLI arguments, and the daemon environment for API keys, custom endpoints, or alternate providers. Host-environment API keys and overrides are still refused; remove them and add an official API key through **Accounts → Add API key** instead. Do not paste secret values into a report. |
+| API key unavailable or rejected | Open **Accounts** and select **Check** on the key card, or **Replace key** if the key was rotated, revoked, or its local key file is missing. Running agents use a replaced key from their next start. |
 | Provider commands changed | Something else replaced a launcher. Review that configuration change, then explicitly select **Enable** again if you want Account Switcher to own provider launches. |
 | Sign-in link does not open | In the desktop app, use **Copy link** and your usual browser. Elsewhere, use **Open browser** or **Copy link**. **Show sign-in link** provides selectable text when clipboard access fails. |
 | Codex browser sign-in stalls remotely | Cancel and choose **Device code**, or finish **In browser** sign-in on the daemon computer. |

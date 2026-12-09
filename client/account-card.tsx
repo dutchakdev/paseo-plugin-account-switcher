@@ -7,9 +7,10 @@ import { cancelLogin, checkLogin, refreshUsage, removeAccount, renameAccount, se
   type Account, type AccountState, type LoginSession, type UsageSnapshot } from "../shared/contracts";
 import type { AccountsProps } from "./accounts";
 import { accountRemovalBlockers, signInFeedback, visibleSignInFeedback } from "./account-state";
+import { ReplaceKeyForm } from "./add-key";
 import { body, Button, Field, heading, muted, Notice, QuotaSummary, row, StatusDot, toneColor } from "./components";
 import { useAction } from "./data";
-import { accountStatus, errorMessage } from "./format";
+import { accountStatus, errorMessage, isKey, PAID_TAG, spendLimitSentence } from "./format";
 import { accountAvailable, type LoginMode } from "./login";
 
 export type SignInActions = { onStarted(account: Account, session: LoginSession): void; onResume(account: Account, sessionId: string): void };
@@ -25,7 +26,7 @@ export function AccountCard({ account, state, snapshot, checksOff, now, theme, l
   const check = useRpc(checkLogin);
   const refresh = useRpc(refreshUsage);
   const action = useAction(host.id, onChanged);
-  const [panel, setPanel] = useState<"none" | "manage" | "rename" | "remove">("none");
+  const [panel, setPanel] = useState<"none" | "manage" | "rename" | "remove" | "replace">("none");
   const [label, setLabel] = useState(account.label);
   const [notice, setNotice] = useState<ReturnType<typeof signInFeedback> | null>(null);
   useEffect(() => setNotice(null), [account.authStatus]);
@@ -53,6 +54,60 @@ export function AccountCard({ account, state, snapshot, checksOff, now, theme, l
     if (busy || !label.trim()) return;
     action.run(async () => { await rename({ accountId: account.id, label: label.trim() }); setPanel("none"); });
   };
+  if (isKey(account)) {
+    const checkKey = () => action.run(async () => {
+      setNotice(null);
+      const checked = await check({ accountId: account.id });
+      setNotice(checked.authStatus === "ready"
+        ? { text: "Key valid", tone: "success" }
+        : checked.authStatus === "needs_auth"
+          ? { text: "The key was rejected.", tone: "danger" }
+          : { text: "Could not verify the key; try again.", tone: "warning" });
+    });
+    const keyTag = account.keyHint ? `${PAID_TAG} · ${account.keyHint}` : PAID_TAG;
+    const keyMeta = [inUse ? `${inUse} agent${inUse === 1 ? "" : "s"}` : null, pending ? `${pending} pending` : null].filter(Boolean).join(" · ");
+    return <SettingsCard><View accessibilityLabel={`Account ${account.label}`} style={{ padding: layout.compact ? 12 : 16, gap: 10, minWidth: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, flexWrap: "wrap" }}>
+        <View style={{ flex: 1, minWidth: 160, gap: 4 }}>
+          <Text selectable numberOfLines={1} style={{ ...heading(theme), flexShrink: 1 }}>{account.label}</Text>
+          <Text selectable style={muted(theme)}>{keyTag}</Text>
+          <View style={{ ...row, gap: 6 }}>
+            <StatusDot theme={theme} tone={status.tone} />
+            <Text style={{ ...muted(theme), color: status.tone === "muted" || status.tone === "success" ? theme.colors.foregroundMuted : toneColor(theme, status.tone) }}>{status.text}</Text>
+          </View>
+          {keyMeta ? <Text selectable style={muted(theme)}>{keyMeta}</Text> : null}
+        </View>
+        <View style={{ ...row, gap: 4 }}>
+          <Button theme={theme} variant="ghost" disabled={busy} onPress={checkKey} label={`Check ${account.label}`}>{busy ? "Checking…" : "Check"}</Button>
+          <Button theme={theme} variant="ghost" disabled={busy} onPress={() => { setNotice(null); setPanel("replace"); }} label={`Replace key for ${account.label}`}>Replace key</Button>
+          <Button theme={theme} variant="ghost" disabled={busy} onPress={() => { setLabel(account.label); setNotice(null); setPanel("rename"); }} label={`Rename ${account.label}`}>Rename</Button>
+          <Button theme={theme} variant="danger" disabled={busy} onPress={() => { setNotice(null); setPanel("remove"); }} label={`Remove ${account.label}`}>Remove</Button>
+        </View>
+      </View>
+      <Text style={muted(theme)}>{spendLimitSentence(account.provider)}</Text>
+      {panel === "none" && notice ? <Notice theme={theme} tone={notice.tone}>{notice.text}</Notice> : null}
+      {panel === "none" && action.error ? <Notice theme={theme} tone="danger">{errorMessage(action.error)}</Notice> : null}
+      {panel !== "none" ? <Modal title={panel === "remove" ? `Remove “${account.label}”?` : panel === "rename" ? "Rename account" : "Replace key"} open onOpenChange={open => { if (!open) setPanel("none"); }}>
+        <Modal.Content>
+          {panel === "replace" ? <View style={{ gap: 10 }}>
+            <Text style={muted(theme)}>Running agents use the new key from their next start.</Text>
+            <ReplaceKeyForm account={account} theme={theme} host={host} onChanged={onChanged} onClose={() => setPanel("none")} />
+          </View> : panel === "rename" ? <View style={{ gap: 12 }}>
+            <Field theme={theme} value={label} onChangeText={setLabel} maxLength={80} accessibilityLabel={`New name for ${account.label}`} placeholder="Account name" autoCapitalize="sentences" autoFocus onSubmitEditing={saveName} />
+            <View style={row}><Button theme={theme} variant="primary" disabled={busy || !label.trim()} onPress={saveName}>Save</Button><Button theme={theme} variant="ghost" disabled={busy} onPress={() => setPanel("none")}>Cancel</Button></View>
+          </View> : <>
+            <Text style={body(theme)}>This removes the saved API key from Paseo. You can add it again later.</Text>
+            {blockers.map(message => <Notice key={message} theme={theme} tone="warning">{message}</Notice>)}
+            <View style={row}>
+              <Button theme={theme} variant="danger" disabled={busy || blockers.length > 0} onPress={() => action.run(() => remove({ accountId: account.id }))}>{busy ? "Removing…" : "Remove account"}</Button>
+              <Button theme={theme} variant="ghost" disabled={busy} onPress={() => setPanel("none")}>Cancel</Button>
+            </View>
+          </>}
+          {panel !== "replace" && action.error ? <Notice theme={theme} tone="danger">{errorMessage(action.error)}</Notice> : null}
+        </Modal.Content>
+      </Modal> : null}
+    </View></SettingsCard>;
+  }
   const loginButtons = () => account.provider === "codex" ? <>
     <Button theme={theme} variant="primary" disabled={busy} onPress={() => beginLogin("device")}>Sign in with code</Button>
     <Button theme={theme} disabled={busy} onPress={() => beginLogin("browser")}>Use browser</Button>

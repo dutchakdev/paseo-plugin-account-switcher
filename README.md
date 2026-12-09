@@ -4,18 +4,19 @@
 
 [![CI](https://github.com/dutchakdev/paseo-plugin-account-switcher/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dutchakdev/paseo-plugin-account-switcher/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/paseo-plugin-account-switcher)](https://www.npmjs.com/package/paseo-plugin-account-switcher)
 
-Use several Claude and ChatGPT/Codex subscription accounts in Paseo. Choose an account for each agent, switch the account of an existing chat, and see the limits of every saved account.
+Use several Claude and ChatGPT/Codex subscription accounts in Paseo, with optional official API keys as a paid reserve when subscriptions run out. Choose an account for each agent, switch the account of an existing chat, and see the limits of every saved subscription account.
 
 Listed in the [Paseo plugin directory](https://paseo.sh/plugins/dutchakdev/account-switcher) and on [paseo.cafe](https://paseo.cafe/plugins/account-switcher/).
 
 ![Accounts in Paseo: two Claude accounts with their 5-hour and weekly limits and the start of a Codex account. Personal details are redacted.](docs/assets/accounts.png)
 
 - **Sign in from Paseo.** Add an account, finish the official provider sign-in, and return to your chat.
-- **Switch per agent.** The account chip opens a dialog on desktop or a bottom sheet on mobile. A chat changes account only through **Apply**, `/account name`, the switch button the chat offers when a limit runs out, or automatic switching in that case, if you turn it on.
+- **Switch per agent.** The account chip opens a dialog on desktop or a bottom sheet on mobile. A chat changes account only through **Apply**, `/account name`, the switch button the chat offers when a limit runs out, automatic switching in that case if you turn it on, or automatic return from a reserve API key once a subscription has room.
 - **Keep your setup.** Profiles separate credentials while sharing provider settings, skills, and session history.
 - **Track account limits.** See used and remaining percentages, reset times, and freshness for every reported window.
-- **See them in Paseo's own usage.** Signed-in accounts appear in Paseo's Usage view, and an agent's usage popover shows the account that agent runs on.
+- **See them in Paseo's own usage.** Signed-in subscription accounts appear in Paseo's Usage view, and an agent's usage popover shows the account that agent runs on.
 - **Carry on when a limit runs out.** When a turn stops because its account's limit is used up, the chat offers a switch to an account with room and continues there. Switching automatically is opt-in.
+- **Continue on an API key when subscriptions run out.** Add an official Anthropic or OpenAI API key as a reserve. With **Continue on an API key** on, new agents and chats move to a key only when every signed-in subscription is used up and return once a subscription has room. Keys bill per token and show no balance.
 - **Switch from the keyboard.** Type `/account work` in a chat, or pick **Make “Work” the Codex default** in the Command Center (⌘K).
 - **See it in the chat.** A line in the chat records applied switches, and why a new agent did not start on the default.
 - **Use a default.** Choose the account used by new agents for each provider. When the latest limits show it would fail, a new agent starts on another signed-in account instead.
@@ -25,7 +26,7 @@ Listed in the [Paseo plugin directory](https://paseo.sh/plugins/dutchakdev/accou
 - **Paseo 0.11.0 or newer**, including beta releases after 0.11.0, on a **macOS or Linux** daemon and on the connected client.
 - **Node.js 22.12.0 or newer**, with npm.
 - The official **Paseo** CLI and at least one of **Claude Code** or **Codex** available to the daemon. A provider whose CLI is missing is skipped; after installing it, reload the plugin and select **Enable** in its section.
-- Claude or ChatGPT subscription authentication. API keys and custom authentication/provider overrides are unsupported.
+- Claude or ChatGPT subscription authentication, plus optional official Anthropic or OpenAI API keys added in Accounts. Custom base URLs, third-party endpoints, and host-environment authentication overrides are unsupported.
 
 The plugin's Accounts screen supports the Paseo 0.20 SDK and existing clients. Paseo 0.20 requires Claude Code 2.1.326 or newer for sessions that use MCP servers.
 
@@ -89,6 +90,17 @@ If the chat’s **Account** window shows that switching is off, select **Enable 
 
 Claude limit checks run at most once every five minutes per profile. **Refresh** shows when another check is available. If Claude returns HTTP 429 for usage data, the plugin keeps the last verified reading and waits for the provider’s retry window. This delay is separate from the plan’s usage limit.
 
+### API keys
+
+Add an official Anthropic or OpenAI API key under a provider's **API keys** heading in Accounts by selecting **Add API key**, naming it, and pasting the key. Several keys per provider are allowed; adding the same key twice for one provider is refused.
+
+- **Official endpoints only.** Keys are checked against the official `/v1/models` endpoints (`https://api.anthropic.com/v1/models` and `https://api.openai.com/v1/models`). Custom base URLs and third-party endpoints are not supported.
+- **Where keys live.** A Claude key is stored in `<plugin data dir>/keys/<account id>` with mode `0600` in a `0700` directory and reaches the CLI only as `ANTHROPIC_API_KEY` at launch. A Codex key is handed to `codex login --with-api-key` over stdin and stored in that key profile's `auth.json`, whose `config.toml` sets `forced_login_method = "api"`. Keys stay on the daemon and never appear in logs, limits, or RPC outputs.
+- **Paid per token, no balance shown.** Keys bill a card per token once any monthly credits are spent, and the plugin shows no credit balance or spend. Set a monthly spend limit in the [Claude Console](https://platform.claude.com/spending/spend-limits) or [OpenAI Platform](https://platform.openai.com/settings/organization/limits); on OpenAI also turn on **Enforce a hard limit**, or the limit does not stop requests. Enforcement can lag slightly, so spend can pass the limit a little (see [Set a spend limit](docs/installation.md#set-a-spend-limit)).
+- **Reserve opt-in.** Under **When every subscription is used up**, turn on **Continue on an API key** (off by default; disabled while **Always use the default** is on or no default account is chosen, since fallback starts from the default). New agents and chats move to a ready key only when no signed-in subscription has room and at least one signed-in subscription is exhausted—a signed-out, signing-in, or unverified subscription does not count as used up. Ready keys follow in registry order, skipping any key whose `/v1/models` list lacks the agent's model.
+- **Automatic return.** An agent moved onto a key through new-agent fallback, a failover button, or automatic failover moves back to a subscription as soon as a reading shows one has room, checked at the end of the agent's turn and whenever a new limits reading arrives, with no **Continue.** prompt. An agent you put on a key yourself (**Apply**, `/account`, or at creation) stays there.
+- **Manage keys.** Key cards offer **Check**, **Replace key** (keeps bindings; running agents use the new key from their next start), **Rename**, and **Remove** (switch bound agents away first; deletes the key file and profile). Keys cannot be set as a provider's default, and they never appear in limits, the usage monitor, or Paseo's Usage view.
+
 ### Manage accounts
 
 Open **Manage** for sign-in, limits, default, and rename actions. Each added account has a visible **Remove** button. Its confirmation explains any blockers and offers **Clear default** when needed. The host’s **Current CLI** entries explain why they cannot be removed. Account rows show identity, default status, and counts of current and pending agents.
@@ -102,7 +114,7 @@ A new Claude or Codex agent starts on its provider's default account. It starts 
 - for Codex, the latest reading of the default's plan does not offer the model chosen for the agent. This needs a model chosen explicitly at creation and listed by at least one account; aliases resolved later by Paseo are not checked;
 - the official sign-in check says the default needs sign-in, or cannot confirm it.
 
-The replacement is the account with the largest percentage left in its tightest account-wide window; accounts without limit data come after the measured ones. Percentages do not compare the size of different plans. If every account is ruled out, the agent starts on the default, as before. Choosing an account for a chat yourself always takes precedence, and nothing changes when no default is set.
+The replacement is the account with the largest percentage left in its tightest account-wide window; accounts without limit data come after the measured ones. Percentages do not compare the size of different plans. If every signed-in subscription is used up and **Continue on an API key** is on, the agent starts on the first ready API key whose models include the agent's model, and moves back once a subscription has room. Otherwise, if every account is ruled out, the agent starts on the default, as before. API keys cannot be set as the default. Choosing an account for a chat yourself always takes precedence, and nothing changes when no default is set.
 
 To keep the default binding, for example when one provider holds both work and personal subscriptions, choose **Always use the default** under that provider in Accounts. New agents then start on the default or not at all, as in 0.6.0, and a tool that names another account is refused. **Start on another account** is the initial choice; the control appears once a provider has a default and more than one account.
 
@@ -118,7 +130,7 @@ A tool that creates agents can name the account a new Claude or Codex agent star
 paseo run --provider codex --env PASEO_ACCOUNT_SWITCHER_ACCOUNT=Work "Review the open pull requests"
 ```
 
-The named account is binding: the agent starts there or is not created, and the error says why. Limits do not move it to another account. A name must belong to exactly one account of the agent's provider; use the ID when two accounts share a name. Creation is refused when no such account exists, its sign-in is still in progress, the official sign-in check does not confirm it, **Always use the default** is on and the account is not the default, account switching is off for the provider, or the agent's provider is not Claude or Codex. The variable works only at creation: it reaches neither the provider CLI nor later sessions of the agent, and set in a provider's configured environment it selects nothing. The chat records the start when the account is not the default. Afterwards the agent behaves like any other: switching, and switching when a limit runs out, follow your settings.
+The named account is binding: the agent starts there or is not created, and the error says why. Limits do not move it to another account. You can name an API key too; an agent started on a key this way stays on it and is not returned automatically. A name must belong to exactly one account of the agent's provider; use the ID when two accounts share a name. Creation is refused when no such account exists, its sign-in is still in progress, the official sign-in check does not confirm it, **Always use the default** is on and the account is not the default, account switching is off for the provider, or the agent's provider is not Claude or Codex. The variable works only at creation: it reaches neither the provider CLI nor later sessions of the agent, and set in a provider's configured environment it selects nothing. The chat records the start when the account is not the default. Afterwards the agent behaves like any other: switching, and switching when a limit runs out, follow your settings.
 
 On Paseo 0.16 and later, name the account when importing a provider session into Paseo for the first time:
 
@@ -132,7 +144,7 @@ The named account must be signed in and allowed by the provider's account switch
 ## Switch an existing chat
 
 1. Select the account chip beside the message field to open **Account** over the current chat.
-2. Under **Switch to**, choose a verified account from the **same provider**. The existing account stays marked **current**; the selected account is **pending**.
+2. Under **Switch to**, choose a verified account from the **same provider**. API keys appear after subscriptions marked **API key · paid per token**, and the composer chip shows **paid per token** while an agent runs on a key. The existing account stays marked **current**; the selected account is **pending**.
 3. When the agent is idle and has no pending permission request, select **Apply “name”**.
 
 <img src="docs/assets/account-dialog.png" width="420" alt="The Account dialog for a Claude agent: limits of its current account and the accounts it can switch to.">
@@ -145,14 +157,15 @@ Type `/account` in the message field followed by an account name, or `default` f
 - While the agent is responding, or when the account's plan does not offer the agent's model, the account is selected and the switcher opens, where **Apply** and the warning are visible.
 - `/account` alone, or the account already in use, opens the switcher.
 
-The Command Center (⌘K) lists **Make “name” the Claude default** and **Make “name” the Codex default** for every signed-in account that is not already its provider's default.
+The Command Center (⌘K) lists **Make “name” the Claude default** and **Make “name” the Codex default** for every signed-in subscription account that is not already its provider's default. API keys cannot be made the default.
 
 ### In the chat
 
 The chat records the account in a quiet line:
 
 - after an applied switch: *Account switched from Work to Second.* A switch made from a [failover row](#when-a-limit-runs-out-during-a-chat) is reported on that row instead.
-- when a new agent did not start on the default: *Starting on Second: the default Work has used up a limit.* The other reasons are a plan without the agent's model, a default that needs sign-in, and a default whose sign-in could not be checked. The line is written as the agent is created, before its CLI confirms the launch.
+- when a new agent did not start on the default: *Starting on Second: the default Work has used up a limit.* The other reasons are a plan without the agent's model, a default that needs sign-in, a default whose sign-in could not be checked, an account named at creation, and falling back to an API key (*Starting on the API key Backup: every subscription is used up.*). The line is written as the agent is created, before its CLI confirms the launch.
+- when an agent returns from a reserve API key: *Back on Work: its limit reset.*
 
 These lines live in the daemon's memory, like other plugin timeline rows: they stay through reconnects and refetches, but not a daemon restart. They are best effort: when the host refuses a line, the switch still stands and the plugin log records why.
 
@@ -171,7 +184,7 @@ When a Claude or Codex turn ends because its account's limit is used up, the plu
 - With another account available: *Work's limit is used up until 18:00.* and a button **Switch to Second and continue**. The time is the latest reset among the used-up windows, in your local time zone; without a reset time from the provider, the sentence ends at *used up*.
 - Without one: *Work's limit is used up until 18:00. No other account has room.*
 
-The offered account is the one a new agent would try instead: a signed-in account of the same provider, not in the middle of a sign-in, not used up, and for Codex with a plan that offers the agent's model. If several qualify, the one with the most room is offered. Agents on **Current CLI** are included. An agent started while no Paseo app was open, by a schedule or `paseo run`, is included too: the plugin confirms its account from the launcher's startup receipt first. An agent whose account nothing confirms gets no row. Nothing is offered while account switching is off for that provider (**Account switching** in Accounts).
+The offered account is the one a new agent would try instead: a signed-in subscription of the same provider, not in the middle of a sign-in, not used up, and for Codex with a plan that offers the agent's model. If several qualify, the one with the most room is offered. When no signed-in subscription has room, at least one is exhausted, and **Continue on an API key** is on (with **Always use the default** off), the failover row offers a ready API key that fits the model, labeled *(API key, paid per token)*. Agents on **Current CLI** are included. An agent started while no Paseo app was open, by a schedule or `paseo run`, is included too: the plugin confirms its account from the launcher's startup receipt first. An agent whose account nothing confirms gets no row. Nothing is offered while account switching is off for that provider (**Account switching** in Accounts), and there is no failover away from an API key: keys have no limit readings, so a turn stopped by a provider spend limit shows the provider's own error in the chat.
 
 The button switches the chat through the same checks as **Apply** and `/account` (the agent is idle, no permission request is pending, the new account is confirmed at startup), then sends the agent **Continue.** The row follows: *Switching from Work to Second…*, then *Switched from Work to Second.* If the switch is refused or fails, the row says *Could not switch to Second* with the reason:
 
@@ -180,11 +193,11 @@ The button switches the chat through the same checks as **Apply** and `/account`
 - An offer that is out of date is refused: the chat has moved to another account since (*This offer is out of date: the agent now runs on Personal.*), or it already runs on the offered one.
 - An unexpected error shows *The switch failed; the plugin log has details.* Its text, which can name files, goes only to the plugin log.
 
-To skip the click, set **When a limit runs out during a chat** to **Switch automatically** under a provider in Accounts. The control appears for a provider with more than one account, and the default is **Offer a switch**. The chat then switches and continues by itself, and the row reads *Switched automatically from Work to Second.* After a completed Claude turn the plugin switches but does not send **Continue.**, because the turn may really have finished; the row reads *Switched automatically from Work to Second. Your next message runs on Second.* The plugin limits this to one automatic switch per turn and three per agent per hour, and never moves an agent back to an account it left within that hour; when a limit stops it, the chat shows the usual offer instead. Like the other chat lines, these rows live in the daemon's memory and are best effort.
+To skip the click, set **When a limit runs out during a chat** to **Switch automatically** under a provider in Accounts. The control appears for a provider with more than one account, and the default is **Offer a switch**. The chat then switches and continues by itself, and the row reads *Switched automatically from Work to Second.* (or, for an API key, *Switched automatically from Work to Backup (API key, paid per token). It moves back when Work's limit resets.*). After a completed Claude turn the plugin switches but does not send **Continue.**, because the turn may really have finished; the row reads *Switched automatically from Work to Second. Your next message runs on Second.* The plugin limits subscription-to-subscription switching to one automatic switch per turn and three per agent per hour, and never moves an agent back to an account it left within that hour; when a limit stops it, the chat shows the usual offer instead. Moves onto an API key are exempt from the hourly cap and the left-within-the-hour list, while keeping the one-switch-per-turn rule. An agent moved onto a key through a failover button or automatic switch returns to a subscription once a reading shows room—at the end of its turn or when the new limits reading arrives—with no **Continue.** prompt, and records *Back on Work: its limit reset.* Like the other chat lines, these rows live in the daemon's memory and are best effort.
 
 ## Read limits
 
-Each account shows all reported limit windows, including zero usage. Measured windows show used and remaining percentages and a reset countdown. Codex usage-based workspace plans show their monthly credit allowance as a limit, with the credits left; Claude enterprise seats show their monthly spend allowance the same way. Expand details for exact local reset times, durations, fetch/check timestamps, and windows without data.
+Each subscription account shows all reported limit windows, including zero usage. Measured windows show used and remaining percentages and a reset countdown. Codex usage-based workspace plans show their monthly credit allowance as a limit, with the credits left; Claude enterprise seats show their monthly spend allowance the same way. Expand details for exact local reset times, durations, fetch/check timestamps, and windows without data. API keys have no limits or balance readings and are skipped by the usage monitor.
 
 - Checks run every **5 minutes** in the background and every **minute** while Accounts or the switcher is open.
 - **Refresh** requests new data for one account; the header refresh action covers all accounts. Provider retry delays still apply.
@@ -198,9 +211,9 @@ Monitoring sends no model messages. The official CLIs own authentication and tok
 
 The plugin also reports to Paseo's own Usage view, as the source **Account Switcher**. A daemon without usage sources skips this; Accounts shows the same limits.
 
-- It lists each managed account that is signed in, with its plan and limit windows. While **Account switching** is on for a provider, it also reports that provider's **Current CLI** login: Paseo skips its own local-login discovery for wrapper commands such as the plugin's launcher. A saved copy of the same login appears once, under the saved account's name. With account switching off, the **Current CLI** login and its saved copies are left to Paseo's own cards. Accounts that need sign-in or are in the middle of one stay out of the list.
+- It lists each managed subscription account that is signed in, with its plan and limit windows. While **Account switching** is on for a provider, it also reports that provider's **Current CLI** login: Paseo skips its own local-login discovery for wrapper commands such as the plugin's launcher. A saved copy of the same login appears once, under the saved account's name. With account switching off, the **Current CLI** login and its saved copies are left to Paseo's own cards. Accounts that need sign-in or are in the middle of one, and API key accounts, stay out of the list.
 - It shows the plugin's last reading and sends no request to a provider when you open the view. A reading marked stale in Accounts shows its last values in Paseo's view without the mark. A limit the provider names without a percentage or an amount (Claude lists a few) is left out, as Paseo's own cards leave it out.
-- An agent bound to a managed account gets that account's profile directory in its session environment, so Paseo's usage popover for the agent reads the account the chat really runs on. The environment is set each time the agent's session opens (a new chat, a resume, or a switch), and only while account switching is on for the provider. Agents on **Current CLI** are unchanged and show the login Paseo uses by default.
+- An agent bound to a managed account gets that account's profile directory in its session environment, so Paseo's usage popover for the agent reads the account the chat really runs on. The environment is set each time the agent's session opens (a new chat, a resume, or a switch), and only while account switching is on for the provider. For an API key account the profile is set the same way, but keys never appear in usage or Paseo's Usage view. Agents on **Current CLI** are unchanged and show the login Paseo uses by default.
 - Known limitation: the Usage view can show one managed account twice. Once you open the usage details of an agent on a managed account, Paseo's own Claude or Codex source finds that login through the agent's session and can add its card, such as *Claude · you@example.com*, next to *Account Switcher · Work*. Both cards show the same account. Paseo keeps cards of different sources apart, so the plugin cannot merge them.
 - Older Paseo releases that still discover the current CLI login through a wrapper may show it under both the built-in source and Account Switcher while account switching is on. Both cards refer to the same login; the plugin cannot merge cards from different sources.
 
@@ -212,7 +225,7 @@ Before disabling or removing the plugin, turn off **Account switching** in Accou
 
 ## Scope
 
-This project supports same-provider switching with subscription accounts. Switching is manual, except for the opt-in automatic switch after a turn stopped on a used-up limit. A tool can name the account a new agent starts on; that choice is the tool's, and the plugin itself never rotates accounts. Rotating accounts to spread usage, API-key authentication, and Claude-to-Codex transfers are outside its scope. Provider authentication and limit formats can change with CLI versions; unsupported data is shown as unavailable.
+This project supports same-provider switching with Claude and ChatGPT/Codex subscription accounts, plus optional official Anthropic and OpenAI API keys as a paid reserve. Switching is manual, except for the opt-in automatic switch after a turn stopped on a used-up limit, optional fallback to an API key when every subscription is used up, and automatic return to a subscription when one has room. A tool can name the account a new agent starts on; that choice is the tool's, and the plugin itself never rotates accounts. Rotating accounts to spread usage, custom base URLs or third-party API endpoints, showing API key credit balances or spend, and Claude-to-Codex transfers are outside its scope. Provider authentication and limit formats can change with CLI versions; unsupported data is shown as unavailable.
 
 Automated tests cover the implementation with synthetic accounts and provider responses. They do not establish real A → B → A switching, compaction, child-session behavior, or rewind for your accounts. Recorded checks and remaining live verification are in [verification](docs/verification.md).
 

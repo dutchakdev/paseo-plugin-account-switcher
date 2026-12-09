@@ -32,6 +32,20 @@ describe("the failover row in the chat", () => {
     expect(failoverText(row({ state: "auto", resumes: false }), at)).toBe("Switched automatically from Work to Second. Your next message runs on Second.");
     expect(failoverText(row({ state: "auto", resumes: true }), at)).toBe("Switched automatically from Work to Second.");
   });
+  it("names a key as paid in the offer and the outcome", () => {
+    const paid = { rowId: "r", state: "offered", from: "Work", fromId: "a", to: "Backup", toId: "k", toPaid: true, resetsAt: null, error: null } as const;
+    expect(failoverAction(paid)?.label).toBe("Switch to Backup (API key, paid per token) and continue");
+    expect(failoverText(paid, t => t)).toBe("Work's limit is used up.");
+    expect(failoverText({ ...paid, state: "switching" }, t => t)).toBe("Switching from Work to Backup (API key, paid per token)…");
+    expect(failoverText({ ...paid, state: "switched" }, t => t)).toBe("Switched from Work to Backup (API key, paid per token).");
+    expect(failoverText({ ...paid, state: "failed", error: "busy" }, t => t)).toBe("Could not switch to Backup (API key, paid per token): busy");
+    expect(failoverText({ ...paid, state: "auto" }, t => t)).toBe("Switched automatically from Work to Backup (API key, paid per token). It moves back when Work's limit resets.");
+    expect(failoverText({ ...paid, state: "auto", resumes: false }, t => t))
+      .toBe("Switched automatically from Work to Backup (API key, paid per token). It moves back when Work's limit resets. Your next message runs on Backup (API key, paid per token).");
+    expect(failoverText({ ...paid, state: "auto", toPaid: false }, t => t)).toBe("Switched automatically from Work to Backup.");
+    expect(failoverAction({ ...paid, toPaid: false })?.label).toBe("Switch to Backup and continue");
+    expect(FailoverRowSchema.parse(JSON.parse(JSON.stringify(paid)))).toEqual(paid);
+  });
   it("still reads a row written before the optional fields existed", () => {
     const older = { rowId: "account-failover-agent-1-turn-7", state: "auto", from: "Work", to: "Second", toId: "second", resetsAt: null, error: null };
     const parsed = FailoverRowSchema.parse(older);

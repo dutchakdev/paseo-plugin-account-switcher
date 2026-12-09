@@ -6,6 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { PaseoApi } from "@getpaseo/client";
 import { AccountStore } from "../server/store";
+import { keyFile, removeKeyFile, writeKeyFile } from "../server/api-keys";
 import { accountCommand, accountEnvironment, launchLogin, probeAccount, removeAccountCredentials } from "../server/auth";
 import { installIntegration, launcherPath, launcherScriptPath, launcherWrapper, prepareRuntime, reconcileIntegration, restoreIntegration, writeLaunchers } from "../server/integration";
 
@@ -27,7 +28,7 @@ if (args.includes('status')) {
 } else if(args.includes('--wait')) {
  process.on('SIGTERM',()=>{console.log('terminated');process.exit(23)}); console.log('ready'); setInterval(()=>{},1000);
 } else {
- console.log(JSON.stringify({args,home:process.env.CODEX_HOME,claudeHome:process.env.CLAUDE_CONFIG_DIR,key:process.env.OPENAI_API_KEY,custom:process.env.CUSTOM,electron:process.env.ELECTRON_RUN_AS_NODE??null,marker:process.env.ACCOUNT_SWITCHER_ELECTRON??null}));
+ console.log(JSON.stringify({args,home:process.env.CODEX_HOME,claudeHome:process.env.CLAUDE_CONFIG_DIR,key:process.env.OPENAI_API_KEY,anthropicKey:process.env.ANTHROPIC_API_KEY,anthropicBaseUrl:process.env.ANTHROPIC_BASE_URL,anthropicAuthToken:process.env.ANTHROPIC_AUTH_TOKEN,custom:process.env.CUSTOM,electron:process.env.ELECTRON_RUN_AS_NODE??null,marker:process.env.ACCOUNT_SWITCHER_ELECTRON??null}));
  process.stdin.pipe(process.stdout);
 }
 `);
@@ -188,6 +189,105 @@ describe("standalone native-provider launcher", () => {
     expect(result.code).toBe(1); expect(result.stderr).not.toContain("missing-secret-path");
     expect(JSON.parse(await readFile(join(root, "logins", `${account.id}.json`), "utf8"))).toMatchObject({ loginToken: "login-failed", exitCode: 1 });
   });
+
+  it("starts a Claude key agent with its key and nothing else from the host's auth env", async () => {
+    const KEY = "sk-test-FAKECLAUDEKEY000001";
+    const { root, store } = await fixture();
+    const keyAccount = await store.add("claude", "Claude API", "apiKey");
+    await mkdir(keyAccount.home, { recursive: true });
+    await writeKeyFile(root, keyAccount.id, KEY);
+    await store.prepare("agent-1", "claude", keyAccount.id);
+    await store.change(registry => { registry.bindings[0].launchAccountId = keyAccount.id; });
+    await writeLaunchers(store);
+    const env: NodeJS.ProcessEnv = { ...process.env, PASEO_AGENT_ID: "agent-1", ANTHROPIC_AUTH_TOKEN: "host-token", CUSTOM: "kept" };
+    delete env.ANTHROPIC_API_KEY;
+    delete env.ANTHROPIC_BASE_URL;
+    const result = await run(launcherPath(root, "claude"), [], env);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe("");
+    const recordedEnv = JSON.parse(result.stdout);
+    expect(recordedEnv.anthropicKey).toBe(KEY);
+    expect(recordedEnv.claudeHome).toBe(keyAccount.home);
+    expect(recordedEnv.anthropicBaseUrl).toBeUndefined();
+    expect(recordedEnv.anthropicAuthToken).toBeUndefined();
+    expect(recordedEnv.custom).toBe("kept");
+  });
+
+  it("refuses to start a Claude key agent whose key file is gone or unreadable", async () => {
+    const KEY = "sk-test-FAKECLAUDEKEY000002";
+    const { root, store } = await fixture();
+    const keyAccount = await store.add("claude", "Claude API", "apiKey");
+    await mkdir(keyAccount.home, { recursive: true });
+    await writeKeyFile(root, keyAccount.id, KEY);
+    await store.prepare("agent-1", "claude", keyAccount.id);
+    await store.change(registry => { registry.bindings[0].launchAccountId = keyAccount.id; });
+    await writeLaunchers(store);
+
+    await removeKeyFile(root, keyAccount.id);
+    const missing = await run(launcherPath(root, "claude"), [], { ...process.env, PASEO_AGENT_ID: "agent-1" });
+    expect(missing.code).toBe(1);
+    expect(missing.stdout).toBe("");
+    expect(missing.stderr).toContain("The API key is unavailable; replace the key in Accounts.");
+    expect(missing.stderr).not.toContain(root);
+
+    // A read error (EISDIR) produces the same safe error without leaking paths.
+    await mkdir(keyFile(root, keyAccount.id), { recursive: true });
+    const unreadable = await run(launcherPath(root, "claude"), [], { ...process.env, PASEO_AGENT_ID: "agent-1" });
+    expect(unreadable.code).toBe(1);
+    expect(unreadable.stdout).toBe("");
+    expect(unreadable.stderr).toContain("The API key is unavailable; replace the key in Accounts.");
+    expect(unreadable.stderr).not.toContain(root);
+  });
+
+  it("replaces any key or base URL from the host's environment with the stored key", async () => {
+    const KEY = "sk-test-FAKECLAUDEKEY000003";
+    const { root, store } = await fixture();
+    const keyAccount = await store.add("claude", "Claude API", "apiKey");
+    await mkdir(keyAccount.home, { recursive: true });
+    await writeKeyFile(root, keyAccount.id, KEY);
+    await store.prepare("agent-1", "claude", keyAccount.id);
+    await store.change(registry => { registry.bindings[0].launchAccountId = keyAccount.id; });
+    await writeLaunchers(store);
+    const result = await run(launcherPath(root, "claude"), [], {
+      ...process.env,
+      PASEO_AGENT_ID: "agent-1",
+      ANTHROPIC_API_KEY: "sk-test-FAKEHOST000000000",
+      ANTHROPIC_BASE_URL: "https://example.invalid",
+    });
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe("");
+    const recordedEnv = JSON.parse(result.stdout);
+    expect(recordedEnv.anthropicKey).toBe(KEY);
+    expect(recordedEnv.anthropicBaseUrl).toBeUndefined();
+  });
+
+  it("refuses --account-switcher-login for API key accounts", async () => {
+    const { root, store } = await fixture();
+    const keyAccount = await store.add("claude", "Claude API", "apiKey");
+    await mkdir(keyAccount.home, { recursive: true });
+    await store.change(registry => { registry.accounts.find(row => row.id === keyAccount.id)!.loginToken = "login-key"; });
+    await writeLaunchers(store);
+    const result = await run(launcherPath(root, "claude"), ["--account-switcher-login", keyAccount.id], process.env);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("Only managed account profiles support this login command.");
+  });
+
+  it("prepares Codex API key profiles with forced_login_method = api", async () => {
+    const { root, store } = await fixture();
+    const keyAccount = await store.add("codex", "Codex API", "apiKey");
+    await mkdir(keyAccount.home, { recursive: true });
+    await store.prepare("agent-codex-key", "codex", keyAccount.id);
+    await store.change(registry => { registry.bindings[0].launchAccountId = keyAccount.id; });
+    await writeLaunchers(store);
+    const result = await run(launcherPath(root, "codex"), ["app-server"], { ...process.env, PASEO_AGENT_ID: "agent-codex-key", OPENAI_API_KEY: "sk-test-FAKEHOST000000000" });
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe("");
+    const recordedEnv = JSON.parse(result.stdout);
+    expect(recordedEnv.home).toBe(keyAccount.home);
+    expect(recordedEnv.key).toBeUndefined();
+    expect(await readFile(join(keyAccount.home, "config.toml"), "utf8")).toContain('forced_login_method = "api"');
+  });
 });
 
 describe("auth and config integration", () => {
@@ -331,9 +431,9 @@ describe("auth and config integration", () => {
     const paseo = { config: { get: async () => ({ config }), patch } } as unknown as PaseoApi;
     await installIntegration(paseo, store); patch.mockClear();
     await store.change(state => {
-      state.bindings.push({ agentId: "in-flight", provider: "codex", currentAccountId: "system-codex", pendingAccountId: "system-codex", launchAccountId: "system-codex", launchToken: "old-switch-receipt", status: "switching", error: null, registrationObserved: true });
-      state.bindings.push({ agentId: "default-start", provider: "claude", currentAccountId: null, pendingAccountId: null, launchAccountId: "system-claude", launchToken: "old-default-receipt", status: "ready", error: null, registrationObserved: false });
-      state.bindings.push({ agentId: "confirmed", provider: "claude", currentAccountId: "system-claude", pendingAccountId: null, launchAccountId: "system-claude", launchToken: null, status: "ready", error: null, registrationObserved: true });
+      state.bindings.push({ agentId: "in-flight", provider: "codex", currentAccountId: "system-codex", pendingAccountId: "system-codex", launchAccountId: "system-codex", launchToken: "old-switch-receipt", status: "switching", error: null, registrationObserved: true, returnTo: null });
+      state.bindings.push({ agentId: "default-start", provider: "claude", currentAccountId: null, pendingAccountId: null, launchAccountId: "system-claude", launchToken: "old-default-receipt", status: "ready", error: null, registrationObserved: false, returnTo: null });
+      state.bindings.push({ agentId: "confirmed", provider: "claude", currentAccountId: "system-claude", pendingAccountId: null, launchAccountId: "system-claude", launchToken: null, status: "ready", error: null, registrationObserved: true, returnTo: null });
     });
     const launcherBefore = await stat(launcherPath(root, "claude"));
     config.providers.codex.command = ["/not-resolvable-and-must-not-be-resolved"];

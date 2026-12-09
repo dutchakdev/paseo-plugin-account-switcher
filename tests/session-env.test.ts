@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { profileEnv } from "../server/session-env";
 import type { Registry } from "../server/store";
 
-type Account = { id: string; provider: "claude" | "codex"; source: "managed" | "system"; home: string };
+type Account = { id: string; provider: "claude" | "codex"; kind?: "subscription" | "apiKey"; source: "managed" | "system"; home: string };
 type Binding = { agentId: string; provider: "claude" | "codex"; currentAccountId: string | null; launchAccountId: string | null };
 const accounts: Account[] = [
   { id: "system-claude", provider: "claude", source: "system", home: "/home/me/.claude" },
   { id: "system-codex", provider: "codex", source: "system", home: "/home/me/.codex" },
   { id: "work-claude", provider: "claude", source: "managed", home: "/root/accounts/work-claude/claude" },
   { id: "other-claude", provider: "claude", source: "managed", home: "/root/accounts/other-claude/claude" },
+  { id: "key-claude", provider: "claude", kind: "apiKey", source: "managed", home: "/root/accounts/key-claude/claude" },
   { id: "work-codex", provider: "codex", source: "managed", home: "/root/accounts/work-codex/codex" },
 ];
 function registry(bindings: Binding[], integration: { enabled: boolean; providers: ("claude" | "codex")[] } = { enabled: true, providers: ["claude", "codex"] }) {
@@ -20,6 +21,7 @@ const bind = (provider: "claude" | "codex", currentAccountId: string | null, lau
 describe("the profile a session's environment names", () => {
   it.each([
     ["a managed Claude account", "claude", bind("claude", "work-claude"), { CLAUDE_CONFIG_DIR: "/root/accounts/work-claude/claude" }],
+    ["a Claude API key account", "claude", bind("claude", "key-claude"), { CLAUDE_CONFIG_DIR: "/root/accounts/key-claude/claude" }],
     ["a managed Codex account", "codex", bind("codex", "work-codex"), { CODEX_HOME: "/root/accounts/work-codex/codex" }],
     ["an agent still launching, which has no current account yet", "claude", bind("claude", null, "work-claude"), { CLAUDE_CONFIG_DIR: "/root/accounts/work-claude/claude" }],
     ["the launch account when it differs from the current one", "claude", bind("claude", "work-claude", "other-claude"), { CLAUDE_CONFIG_DIR: "/root/accounts/other-claude/claude" }],

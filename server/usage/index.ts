@@ -11,7 +11,7 @@ export { readCredentialVersion } from "./credentials";
 export type CollectedUsage = { identityKey: string | null; plan: string | null; windows: UsageWindow[]; models?: string[] | null; usageAllowed?: boolean | null };
 export type FetchUsage = (account: QuotaAccount, signal?: AbortSignal) => Promise<CollectedUsage>;
 export type AccountReadOptions = { verifyAccountId?: string };
-export type UsageOptions = { getAccounts: (input?: AccountReadOptions) => Promise<QuotaAccount[]>; fetchUsage?: FetchUsage; cachePath?: string; now?: () => number; checksEnabled?: () => Promise<boolean> };
+export type UsageOptions = { getAccounts: (input?: AccountReadOptions) => Promise<QuotaAccount[]>; fetchUsage?: FetchUsage; cachePath?: string; now?: () => number; checksEnabled?: () => Promise<boolean>; onReading?: (snapshot: UsageSnapshot) => void };
 
 /** Paseo's Check usage host setting, from 0.15: only an explicit `false` turns it off, so a host that never wrote it stays on. */
 export async function usageChecksEnabled(configPath: string): Promise<boolean> {
@@ -154,6 +154,7 @@ export function createUsageService(options: UsageOptions) {
     const promise = (async () => {
       await acquire();
       let requested = false;
+      let stored: UsageSnapshot | undefined;
       try {
         // A request that waited for its turn asks again: the setting may have been turned off since its round began.
         if (closed || entries.get(account.id) !== entry || !await checksEnabled()) return;
@@ -194,6 +195,7 @@ export function createUsageService(options: UsageOptions) {
         if (result && !failure) {
           const snapshot: UsageSnapshot = {accountId:account.id,provider:account.provider,status:"ok",plan:result.plan,windows:result.windows,models:result.models??null,usageAllowed:result.usageAllowed??null,fetchedAt:checkedAt,checkedAt,nextRetryAt:null,error:null};
           entry.snapshot=snapshot;entry.success=account.identityKey===null?undefined:snapshot;entry.attempts=0;entry.retryAt=0;
+          stored=snapshot;
         } else {
           const error=failure??new UsageError("unavailable","request_failed");
           entry.attempts++;
@@ -209,6 +211,13 @@ export function createUsageService(options: UsageOptions) {
       } finally {
         if (claude && requested) await persist();
         release();
+      }
+      if (stored && !closed && options.onReading) {
+        const report = (error: unknown) => console.error(`Usage listener failed: ${error instanceof Error ? error.message : String(error)}`);
+        try {
+          const maybe: unknown = options.onReading(structuredClone(stored));
+          if (maybe && typeof (maybe as PromiseLike<unknown>).then === "function") void Promise.resolve(maybe).catch(report);
+        } catch (error) { report(error); }
       }
     })();
     flights.set(account.id,{entry,promise,controller});

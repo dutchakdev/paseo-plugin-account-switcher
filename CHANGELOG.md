@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Official Anthropic and OpenAI API keys can be added as reserve accounts alongside subscriptions under each provider's **API keys** section in Accounts, with **Check**, **Replace key**, **Rename**, and **Remove** actions. Keys are validated against the official `/v1/models` endpoints only (no custom base URLs); Claude keys live in `<plugin data dir>/keys/<account id>` (`0600` in a `0700` directory) and reach the CLI only as `ANTHROPIC_API_KEY` at launch, while Codex keys are saved through `codex login --with-api-key` over stdin into the key profile's `auth.json` with `forced_login_method = "api"` in `config.toml`. Keys stay on the daemon, cannot be set as the default, and never appear in limits, the usage monitor, or Paseo's Usage view.
+- Per-provider **Continue on an API key** opt-in under **When every subscription is used up** (off by default, disabled while **Always use the default** is on). New agents and chat failovers move to a ready key whose models include the agent's model only when no signed-in subscription has room and at least one signed-in subscription is exhausted (a signed-out or unverified subscription does not open keys). Moves onto a key are exempt from the automatic-switch hourly cap and the left-within-the-hour list while keeping the one-switch-per-turn rule.
+- Automatic return from a reserve API key once a limits reading shows a subscription has room, checked at the end of a turn and whenever a new reading arrives, with no **Continue.** prompt and a chat note (*Back on \<account\>: its limit reset.*). An agent placed on a key by the user (**Apply**, `/account`, or at creation) stays on it.
+- Paid-per-token labeling across Accounts (**API key · paid per token**), the switcher, the composer chip (**paid per token**), and failover rows, with no balance or spend shown and spend-limit links to the Claude Console and OpenAI Platform. OpenAI keys need **Enforce a hard limit** turned on for the spend limit to stop requests (a limit alone does not stop requests); enforcement can lag, so spend can slightly exceed the limit.
+- A key whose last check could not be completed is tried after verified keys, and a failed return from a key is not retried for 10 minutes. If **Continue on an API key** is turned off while a new agent's key is being checked, the agent starts on the default only when the default is signed in.
+- Chat notes name an API key target as paid (**(API key, paid per token)** after its name), and `/account` lists key accounts as **(API key · paid per token)**.
+- **Continue on an API key** needs a default account for the provider and shows **Choose a default account first.** until one is chosen.
+- Returns from a key also cover agents whose launch was not confirmed yet or whose switch was rolled back. After a daemon restart they wait until Paseo next calls the plugin (an agent hook or an open Accounts or Usage view), so an idle key agent can spend one turn on the key first.
+
 ## 0.11.7 - 2026-12-07
 
 ### Fixed

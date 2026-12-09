@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsageSnapshot } from "../shared/contracts";
+import { noteText } from "../shared/timeline";
+import { KeyReturn } from "../server/key-return";
 import { SwitchRefusal } from "../server/switching";
 import { parseClaudeUsage } from "../server/usage/parsers";
 
@@ -8,15 +10,25 @@ const controller = vi.hoisted(() => {
   const apply = vi.fn(async (agentId: string, _accountId?: string): Promise<unknown> => ({ agentId, provider: "codex", currentAccountId: "second" }));
   const prepare = vi.fn(async (agentId: string, accountId: string | null): Promise<unknown> => ({ agentId, provider: "codex", currentAccountId: "work", pendingAccountId: accountId }));
   // The service's one-step switch for the failover row: select, then apply.
-  const switchTo = vi.fn(async (agentId: string, accountId: string): Promise<unknown> => { await prepare(agentId, accountId); return apply(agentId, accountId); });
+  const switchTo = vi.fn(async (agentId: string, accountId: string, _expected?: unknown): Promise<unknown> => { await prepare(agentId, accountId); return apply(agentId, accountId); });
   const registry = {
-    accounts: [{ id: "system-codex", label: "Current CLI · Codex", source: "system", provider: "codex", home: "/home/me/.codex", authStatus: "ready", loginToken: null }, { id: "work", label: "Work", source: "managed", provider: "codex", home: "/profiles/work", authStatus: "ready", loginToken: null }, { id: "second", label: "Second", source: "managed", provider: "codex", home: "/profiles/second", authStatus: "ready", loginToken: null }],
-    bindings: [{ agentId: "agent-1", provider: "codex", currentAccountId: "work", launchAccountId: "work" }] as { agentId: string; provider: string; currentAccountId: string | null; launchAccountId: string | null; status?: string }[],
+    accounts: [{ id: "system-codex", label: "Current CLI · Codex", kind: "subscription" as "subscription" | "apiKey", source: "system", provider: "codex", home: "/home/me/.codex", authStatus: "ready", loginToken: null, models: null as string[] | null }, { id: "work", label: "Work", kind: "subscription" as "subscription" | "apiKey", source: "managed", provider: "codex", home: "/profiles/work", authStatus: "ready", loginToken: null, models: null as string[] | null }, { id: "second", label: "Second", kind: "subscription" as "subscription" | "apiKey", source: "managed", provider: "codex", home: "/profiles/second", authStatus: "ready", loginToken: null, models: null as string[] | null }],
+    bindings: [{ agentId: "agent-1", provider: "codex", currentAccountId: "work", launchAccountId: "work" }] as { agentId: string; provider: string; currentAccountId: string | null; launchAccountId: string | null; pendingAccountId?: string | null; status?: string; returnTo?: string | null }[],
+    defaults: { claude: null as string | null, codex: null as string | null },
+    fallback: { claude: true, codex: true },
+    keyFallback: { claude: false, codex: false },
     integration: { enabled: true, error: null, providers: ["claude", "codex"] },
     autoFailover: { claude: false, codex: false },
   };
   const read = vi.fn(async () => registry);
   const change = vi.fn(async (operation: (state: typeof registry) => unknown) => operation(registry));
+  const snapshot = vi.fn(async () => ({}));
+  const readingListeners = new Set<(reading: UsageSnapshot) => void>();
+  const onReading = vi.fn((listener: (reading: UsageSnapshot) => void) => {
+    readingListeners.add(listener);
+    return () => { readingListeners.delete(listener); };
+  });
+  const emitReading = (reading: UsageSnapshot) => { for (const listener of [...readingListeners]) listener(reading); };
   // The latest readings the usage service returns for every account.
   const readings: unknown[] = [];
   const refresh = vi.fn(async (_accountId?: string) => structuredClone(readings));
@@ -35,8 +47,8 @@ const controller = vi.hoisted(() => {
     return bound.launchAccountId;
   });
   return {
-    bindNewAgent, apply, prepare, switchTo, read, change, refresh, readings, list, cached, checksEnabled, receipts, accountOf, registry,
-    instance: { ready: Promise.resolve(), ensureRuntime: vi.fn(async () => {}), switcher: () => ({ bindNewAgent, apply, prepare, switchTo }), close: vi.fn(async () => {}),
+    bindNewAgent, apply, prepare, switchTo, read, change, snapshot, onReading, emitReading, readingListeners, refresh, readings, list, cached, checksEnabled, receipts, accountOf, registry,
+    instance: { ready: Promise.resolve(), ensureRuntime: vi.fn(async () => {}), snapshot, onReading, switcher: () => ({ bindNewAgent, apply, prepare, switchTo }), close: vi.fn(async () => {}),
       observeAgentRegistration: vi.fn(), store: { read, change }, usage: { refresh, list, checksEnabled }, accountOf },
   };
 });
@@ -52,8 +64,8 @@ function start() {
 }
 function startAll() {
   const before = new Map<string, Before>(), on = new Map<string, (event: any, context: any) => any>(), handlers = new Map<string, (input: any, context: any) => any>();
-  contribute({ handle: (contract: { name: string }, handler: any) => { handlers.set(contract.name, handler); }, before: (name: string, handler: Before) => { before.set(name, handler); return () => {}; }, on: (name: string, handler: any) => { on.set(name, handler); return () => {}; } } as any);
-  return { before, on, handlers };
+  const cleanup = contribute({ handle: (contract: { name: string }, handler: any) => { handlers.set(contract.name, handler); }, before: (name: string, handler: Before) => { before.set(name, handler); return () => {}; }, on: (name: string, handler: any) => { on.set(name, handler); return () => {}; } } as any);
+  return { before, on, handlers, cleanup };
 }
 function paseoRecorder(agent: Record<string, unknown> = { model: null }) {
   const appended: { agentId: string; item: any }[] = [], sent: { agentId: string; text: string }[] = [];
@@ -217,12 +229,42 @@ describe("account notes in the timeline", () => {
     await vi.waitFor(() => expect(appended).toHaveLength(1));
     expect(appended[0]).toMatchObject({ item: { kind: "account-note", data: { kind: "started", from: "Work", to: "Second", reason: "requested" } } });
   });
+  it("records that a new agent starts on an API key when every subscription is used up", async () => {
+    const saved = structuredClone(controller.registry.accounts);
+    controller.registry.accounts.push({ id: "key-1", label: "PayG", kind: "apiKey", source: "managed", provider: "codex", home: "/profiles/key-1", authStatus: "ready", loginToken: null, models: null });
+    try {
+      const { before, on } = startAll(), { appended, paseo } = paseoRecorder();
+      controller.bindNewAgent.mockResolvedValueOnce({ accountId: "key-1", defaultId: "work", reason: "key" });
+      await before.get("agent.session_open")!({ request: opening({}) }, { paseo });
+      await on.get("agent.created")!({ agent: { id: "agent-1" } }, { paseo });
+      await vi.waitFor(() => expect(appended).toHaveLength(1));
+      expect(appended[0]).toMatchObject({ agentId: "agent-1", item: { kind: "account-note", data: { kind: "started", from: "Work", to: "PayG", reason: "key" } } });
+      expect(noteText(appended[0].item.data)).toBe("Starting on the API key PayG: every subscription is used up.");
+    } finally { controller.registry.accounts = saved; }
+  });
   it("adds no note when the agent starts on its default", async () => {
     const { before, on } = startAll(), { appended, paseo } = paseoRecorder();
     controller.bindNewAgent.mockResolvedValueOnce({ accountId: "work", defaultId: "work", reason: null });
     await before.get("agent.session_open")!({ request: opening({}) }, { paseo });
     await on.get("agent.created")!({ agent: { id: "agent-1" } }, { paseo });
     expect(appended).toEqual([]);
+  });
+  it("tags a switch onto an API key and a start on a requested key as paid", async () => {
+    const saved = structuredClone(controller.registry.accounts);
+    controller.registry.accounts.push({ id: "key-1", label: "PayG", kind: "apiKey", source: "managed", provider: "codex", home: "/profiles/key-1", authStatus: "ready", loginToken: null, models: null });
+    try {
+      controller.apply.mockImplementationOnce(async (agentId: string) => ({ agentId, provider: "codex", currentAccountId: "key-1" }));
+      const first = startAll(), a = paseoRecorder();
+      await first.handlers.get("switch.apply")!({ agentId: "agent-1" }, { paseo: a.paseo });
+      await vi.waitFor(() => expect(a.appended).toHaveLength(1));
+      expect(a.appended[0].item.data).toEqual({ kind: "switched", from: "Work", to: "PayG", reason: null, toPaid: true });
+      const { before, on } = startAll(), { appended, paseo } = paseoRecorder();
+      controller.bindNewAgent.mockResolvedValueOnce({ accountId: "key-1", defaultId: "work", reason: "requested" });
+      await before.get("agent.session_open")!({ request: opening({}) }, { paseo });
+      await on.get("agent.created")!({ agent: { id: "agent-1" } }, { paseo });
+      await vi.waitFor(() => expect(appended).toHaveLength(1));
+      expect(appended[0].item.data).toMatchObject({ kind: "started", to: "PayG", reason: "requested", toPaid: true });
+    } finally { controller.registry.accounts = saved; }
   });
   it("records an applied switch with the account it left", async () => {
     const { handlers } = startAll(), { appended, paseo } = paseoRecorder();
@@ -701,5 +743,211 @@ describe("a turn that fails on a used-up account", () => {
     const { handlers } = startAll();
     await expect(handlers.get("accounts.auto-failover")!({ provider: "codex", enabled: true }, { paseo: {} })).resolves.toEqual({});
     expect(controller.registry.autoFailover).toEqual({ claude: false, codex: true });
+  });
+});
+
+describe("API key failover and return", () => {
+  const saved = structuredClone(controller.registry);
+  const resetsAt = new Date(Date.now() + 3 * 3_600_000).toISOString();
+  const reading = (accountId: string, usedPercent: number, provider: UsageSnapshot["provider"] = "codex"): UsageSnapshot => ({
+    accountId, provider, status: "ok", plan: null, fetchedAt: null, checkedAt: new Date().toISOString(), nextRetryAt: null, error: null,
+    windows: [{ id: "5h", label: "5 hours", usedPercent, windowDurationMins: 300, resetsAt, scope: "account" }],
+  });
+  const readings = (...items: UsageSnapshot[]) => controller.readings.splice(0, controller.readings.length, ...items);
+  const cached = (...items: UsageSnapshot[]) => controller.cached.splice(0, controller.cached.length, ...items);
+  const ended = (outcome: object = { kind: "failed", error: { message: "Provider error" } }, agentId = "agent-1", provider = "codex") =>
+    ({ agent: { id: agentId, workspaceId: null, parentAgentId: null, provider, cwd: "/work", title: null }, turnId: "turn-7", outcome, timeline: [] });
+  const rows = (appended: { item: any }[]) => appended.filter(entry => entry.item.kind === "account-failover").map(entry => entry.item);
+
+  beforeEach(() => {
+    controller.readingListeners.clear();
+    Object.assign(controller.registry, structuredClone(saved));
+    controller.registry.accounts.push({ id: "k", label: "PayG", kind: "apiKey", source: "managed", provider: "codex", home: "/profiles/k", authStatus: "ready", loginToken: null, models: null });
+    controller.registry.defaults.codex = "work";
+    readings(reading("work", 100), reading("second", 100), reading("system-codex", 100));
+    cached();
+  });
+  afterEach(() => {
+    controller.readingListeners.clear();
+    Object.assign(controller.registry, structuredClone(saved));
+    controller.read.mockImplementation(async () => controller.registry);
+    controller.apply.mockReset(); controller.apply.mockImplementation(async (agentId: string) => ({ agentId, provider: "codex", currentAccountId: "second" }));
+    controller.prepare.mockClear(); controller.switchTo.mockClear(); controller.refresh.mockClear(); controller.list.mockClear(); controller.receipts.clear();
+  });
+
+  it("switches a used-up chat to a key automatically when keys and automatic switching are on", async () => {
+    controller.registry.keyFallback.codex = true;
+    controller.registry.autoFailover.codex = true;
+    const { on } = startAll(), { appended, sent, paseo } = paseoRecorder();
+    await on.get("agent.turn_ended")!(ended(), { paseo });
+    await vi.waitFor(() => expect(rows(appended).at(-1)?.data.state).toBe("auto"));
+    expect(rows(appended).at(-1).data).toMatchObject({ state: "auto", toId: "k", toPaid: true });
+    expect(controller.switchTo).toHaveBeenCalledWith("agent-1", "k");
+    await vi.waitFor(() => expect(sent).toEqual([{ agentId: "agent-1", text: "Continue." }]));
+  });
+  it("aborts automatic failover onto a key when opt-in is turned off before switchTo", async () => {
+    controller.registry.keyFallback.codex = true;
+    controller.registry.autoFailover.codex = true;
+    controller.instance.ensureRuntime.mockImplementationOnce(async () => {
+      controller.registry.keyFallback.codex = false;
+    });
+    const { on } = startAll(), { appended, sent, paseo } = paseoRecorder();
+    await on.get("agent.turn_ended")!(ended(), { paseo });
+    await vi.waitFor(() => expect(rows(appended).at(-1)?.data.state).toBe("failed"));
+    expect(rows(appended).at(-1).data).toMatchObject({ state: "failed", toId: "k", toPaid: true, error: "Continue on an API key is off." });
+    expect(controller.switchTo).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
+  });
+  it("aborts automatic failover onto a key when the default is cleared before switchTo", async () => {
+    controller.registry.keyFallback.codex = true;
+    controller.registry.autoFailover.codex = true;
+    controller.instance.ensureRuntime.mockImplementationOnce(async () => { controller.registry.defaults.codex = null; });
+    const { on } = startAll(), { appended, paseo } = paseoRecorder();
+    await on.get("agent.turn_ended")!(ended(), { paseo });
+    await vi.waitFor(() => expect(rows(appended).at(-1)?.data.state).toBe("failed"));
+    expect(rows(appended).at(-1).data).toMatchObject({ state: "failed", error: "Continue on an API key is off." });
+    expect(controller.switchTo).not.toHaveBeenCalled();
+  });
+  it("offers no key when keys are on but the provider has no default", async () => {
+    controller.registry.keyFallback.codex = true;
+    controller.registry.defaults.codex = null;
+    const { on } = startAll(), { appended, paseo } = paseoRecorder();
+    await on.get("agent.turn_ended")!(ended(), { paseo });
+    expect(rows(appended).at(-1).data).toMatchObject({ state: "none", toId: null });
+    expect(rows(appended).at(-1).data.toPaid).toBeUndefined();
+  });
+  it("exempts switching onto a key from the hourly automatic failover cap", async () => {
+    controller.registry.keyFallback.codex = true;
+    controller.registry.autoFailover.codex = true;
+    const { on } = startAll(), { appended, paseo } = paseoRecorder();
+    for (const turnId of ["t1", "t2", "t3"]) {
+      const from = `from-${turnId}`, to = `to-${turnId}`;
+      controller.registry.accounts.push({ ...saved.accounts[1], id: from, label: from }, { ...saved.accounts[1], id: to, label: to });
+      controller.registry.bindings = [{ agentId: "agent-1", provider: "codex", currentAccountId: from, launchAccountId: from }];
+      readings(reading(from, 100), reading(to, 0), reading("work", 100), reading("second", 100), reading("system-codex", 100));
+      await on.get("agent.turn_ended")!({ ...ended(), turnId }, { paseo });
+      await vi.waitFor(() => expect(rows(appended).at(-1)?.data.state).toBe("auto"));
+    }
+    controller.registry.bindings = [{ agentId: "agent-1", provider: "codex", currentAccountId: "work", launchAccountId: "work" }];
+    readings(reading("work", 100), reading("second", 100), reading("system-codex", 100), ...["t1", "t2", "t3"].flatMap(t => [reading(`from-${t}`, 100), reading(`to-${t}`, 100)]));
+    await on.get("agent.turn_ended")!({ ...ended(), turnId: "t4" }, { paseo });
+    await vi.waitFor(() => expect(rows(appended).find(item => item.id === "account-failover-agent-1-t4" && item.data.state === "auto")).toBeDefined());
+    expect(rows(appended).at(-1).data).toMatchObject({ state: "auto", toId: "k", toPaid: true });
+    expect(controller.switchTo).toHaveBeenLastCalledWith("agent-1", "k");
+  });
+  it("offers the key with a button when only keys are on", async () => {
+    controller.registry.keyFallback.codex = true;
+    const { on } = startAll(), { appended, paseo } = paseoRecorder();
+    await on.get("agent.turn_ended")!(ended(), { paseo });
+    expect(rows(appended).at(-1).data).toMatchObject({ state: "offered", toId: "k", toPaid: true });
+    expect(controller.switchTo).not.toHaveBeenCalled();
+  });
+  it("says no other account has room when keys are off or fallback is off", async () => {
+    const { on } = startAll(), { appended, paseo } = paseoRecorder();
+    await on.get("agent.turn_ended")!(ended(), { paseo });
+    expect(rows(appended).at(-1).data).toMatchObject({ state: "none", toId: null });
+    expect(rows(appended).at(-1).data.toPaid).toBeUndefined();
+
+    controller.registry.keyFallback.codex = true;
+    controller.registry.fallback.codex = false;
+    const second = startAll(), rec = paseoRecorder();
+    await second.on.get("agent.turn_ended")!(ended(), { paseo: rec.paseo });
+    expect(rows(rec.appended).at(-1).data).toMatchObject({ state: "none", toId: null });
+  });
+  it("marks failover.apply rows as toPaid only when switching to an API key", async () => {
+    const { handlers } = startAll(), { appended, paseo } = paseoRecorder();
+    await expect(handlers.get("failover.apply")!({ agentId: "agent-1", accountId: "k", rowId: "account-failover-agent-1-turn-7", fromId: "work" }, { paseo })).resolves.toEqual({});
+    expect(rows(appended).at(-1).data).toMatchObject({ state: "switched", toId: "k", toPaid: true });
+
+    const rec = paseoRecorder();
+    await expect(handlers.get("failover.apply")!({ agentId: "agent-1", accountId: "second", rowId: "account-failover-agent-1-turn-8", fromId: "work" }, { paseo: rec.paseo })).resolves.toEqual({});
+    expect(rows(rec.appended).at(-1).data).toMatchObject({ state: "switched", toId: "second" });
+    expect(rows(rec.appended).at(-1).data.toPaid).toBeUndefined();
+  });
+  it("checks a key agent for its way back at the end of each turn, not after a canceled one", async () => {
+    const keyReturnCheck = vi.spyOn(KeyReturn.prototype, "check").mockResolvedValue();
+    try {
+      const { on } = startAll(), { paseo } = paseoRecorder();
+      await on.get("agent.turn_ended")!(ended({ kind: "completed" }), { paseo });
+      expect(keyReturnCheck).toHaveBeenCalledWith(paseo, "agent-1");
+      keyReturnCheck.mockClear();
+      await on.get("agent.turn_ended")!(ended({ kind: "canceled", reason: "user" }), { paseo });
+      expect(keyReturnCheck).not.toHaveBeenCalled();
+      await on.get("agent.turn_ended")!(ended({ kind: "completed" }, "agent-1", "opencode"), { paseo });
+      expect(keyReturnCheck).not.toHaveBeenCalled();
+    } finally { keyReturnCheck.mockRestore(); }
+  });
+  it("checks key agents again after a reading arrives, once a Paseo context is known, and stops after cleanup", async () => {
+    const keyReturnCheck = vi.spyOn(KeyReturn.prototype, "check").mockResolvedValue();
+    try {
+      const { handlers, cleanup } = startAll(), { paseo } = paseoRecorder();
+      controller.emitReading(reading("work", 10));
+      expect(keyReturnCheck).not.toHaveBeenCalled();
+      await handlers.get("accounts.list")!({}, { paseo });
+      controller.emitReading(reading("work", 10));
+      expect(keyReturnCheck).toHaveBeenCalledWith(paseo);
+      keyReturnCheck.mockClear();
+      await cleanup();
+      controller.emitReading(reading("work", 10));
+      expect(keyReturnCheck).not.toHaveBeenCalled();
+    } finally { keyReturnCheck.mockRestore(); }
+  });
+  it("learns the Paseo context from turn_started, closed, permission_requested and workspace.created", async () => {
+    const keyReturnCheck = vi.spyOn(KeyReturn.prototype, "check").mockResolvedValue();
+    try {
+      for (const name of ["agent.turn_started", "agent.closed", "agent.permission_requested", "workspace.created"]) {
+        controller.readingListeners.clear();
+        const ctx = startAll(), { paseo } = paseoRecorder();
+        expect(ctx.on.has(name)).toBe(true);
+        await ctx.on.get(name)!({ agent: { id: "agent-1", provider: "codex" } }, { paseo });
+        keyReturnCheck.mockClear();
+        controller.emitReading(reading("work", 10));
+        expect(keyReturnCheck).toHaveBeenCalledWith(paseo);
+        await ctx.cleanup();
+      }
+    } finally { keyReturnCheck.mockRestore(); }
+  });
+  it("learns the Paseo context from usage.list, session_open, agent.created, and turn_ended", async () => {
+    const keyReturnCheck = vi.spyOn(KeyReturn.prototype, "check").mockResolvedValue();
+    try {
+      for (const trigger of [
+        async (ctx: ReturnType<typeof startAll>, paseo: unknown) => { await ctx.handlers.get("usage.list")!({ visible: true }, { paseo }); },
+        async (ctx: ReturnType<typeof startAll>, paseo: unknown) => { await ctx.before.get("agent.session_open")!({ request: opening({}, "resume") }, { paseo }); },
+        async (ctx: ReturnType<typeof startAll>, paseo: unknown) => { await ctx.on.get("agent.created")!({ agent: { id: "agent-1" } }, { paseo }); },
+        async (ctx: ReturnType<typeof startAll>, paseo: unknown) => { await ctx.on.get("agent.turn_ended")!(ended({ kind: "canceled", reason: "user" }), { paseo }); },
+      ]) {
+        controller.readingListeners.clear();
+        keyReturnCheck.mockClear();
+        const ctx = startAll(), { paseo } = paseoRecorder();
+        await trigger(ctx, paseo);
+        keyReturnCheck.mockClear();
+        controller.emitReading(reading("work", 10));
+        expect(keyReturnCheck).toHaveBeenCalledWith(paseo);
+        await ctx.cleanup();
+      }
+    } finally { keyReturnCheck.mockRestore(); }
+  });
+  it("brings a key agent back to its subscription when a turn ends and room has returned", async () => {
+    controller.registry.bindings = [{ agentId: "agent-1", provider: "codex", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, status: "ready", returnTo: "work" }];
+    cached(reading("work", 20), reading("second", 100), reading("system-codex", 100));
+    const { on, cleanup } = startAll(), { appended, sent, paseo } = paseoRecorder({ runtimeInfo: { model: "gpt-5" } });
+    await on.get("agent.turn_ended")!(ended({ kind: "completed" }), { paseo });
+    await vi.waitFor(() => expect(controller.switchTo).toHaveBeenCalledWith("agent-1", "work", { status: "ready", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, returnTo: "work" }));
+    await vi.waitFor(() => expect(appended).toHaveLength(1));
+    expect(appended[0]).toMatchObject({ agentId: "agent-1", item: { kind: "account-note", data: { kind: "returned", from: "PayG", to: "Work", reason: null } } });
+    expect(noteText(appended[0].item.data)).toBe("Back on Work: its limit reset.");
+    expect(sent).toEqual([]);
+    await cleanup();
+  });
+  it("brings back an unconfirmed headless key agent once its receipt confirms the launch", async () => {
+    controller.registry.bindings = [{ agentId: "agent-1", provider: "codex", currentAccountId: null, launchAccountId: "k", pendingAccountId: null, status: "ready", returnTo: "work" }];
+    controller.receipts.add("agent-1");
+    cached(reading("work", 20), reading("second", 100), reading("system-codex", 100));
+    const { on, cleanup } = startAll(), { appended, sent, paseo } = paseoRecorder({ runtimeInfo: { model: "gpt-5" } });
+    await on.get("agent.turn_ended")!(ended({ kind: "completed" }), { paseo });
+    await vi.waitFor(() => expect(controller.switchTo).toHaveBeenCalledWith("agent-1", "work", { status: "ready", currentAccountId: "k", launchAccountId: "k", pendingAccountId: null, returnTo: "work" }));
+    await vi.waitFor(() => expect(appended).toHaveLength(1));
+    expect(sent).toEqual([]);
+    await cleanup();
   });
 });

@@ -40,6 +40,7 @@ export function discoverAccounts(registry: Pick<Registry, "accounts" | "integrat
   // Prefer a saved account's user-chosen name; the system entry is the fallback for the same identity.
   const accounts = [...registry.accounts.filter(a => a.source === "managed"), ...registry.accounts.filter(a => a.source === "system")];
   for (const account of accounts) {
+    if (account.kind === "apiKey") continue;
     // `loginToken` marks a sign-in still in progress. An `error` status is a failed check, so the last limits stay worth showing.
     if (account.authStatus === "needs_auth" || account.loginToken || !account.identityKey) continue;
     if (!integrated(account.provider) && (account.source === "system" || account.identityKey === systemIdentity(account.provider))) continue;

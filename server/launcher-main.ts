@@ -3,6 +3,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { readRegistry } from "./store";
 import { assertManagedCommand, buildAccountEnv, prepareProfile } from "./profiles";
+import { readKeyFile } from "./api-keys";
 import { atomicWrite } from "./files";
 
 class LauncherError extends Error {}
@@ -30,7 +31,7 @@ async function main(): Promise<void> {
   if (login && (!accountId || (args.length !== 2 && !(provider === "codex" && args.length === 3 && args[2] === "--browser")))) throw new LauncherError("Invalid account login arguments.");
   const account = accountId ? registry.accounts.find(candidate => candidate.id === accountId && candidate.provider === provider) : undefined;
   if (accountId && !account) throw new LauncherError("Assigned account profile is unavailable; launch refused.");
-  if (login && account?.source !== "managed") throw new LauncherError("Only managed account profiles support this login command.");
+  if (login && (account?.source !== "managed" || account?.kind === "apiKey")) throw new LauncherError("Only managed account profiles support this login command.");
   if (!login && account?.loginToken) throw new LauncherError("Account login is still in progress; launch refused.");
   if (account?.source === "managed") {
     if (!/^[a-zA-Z0-9_-]+$/.test(account.id) || resolve(account.home) !== join(root, "accounts", account.id, provider)) throw new LauncherError("Assigned account profile path is invalid; launch refused.");
@@ -43,7 +44,7 @@ async function main(): Promise<void> {
     try {
       if (!(await lstat(account.home)).isDirectory() || await realpath(account.home) !== join(await realpath(root), "accounts", account.id, provider)) throw new Error();
     } catch { throw new LauncherError("Assigned account profile is missing or redirected; launch refused. Restore the profile or select another account."); }
-    try { await prepareProfile({ provider, home: account.home, sourceHome: registry.sourceHomes[provider], sourceEnvironment: registry.sourceEnvironment[provider] }); } catch { throw new LauncherError("Account profile preparation failed; inspect shared provider configuration."); }
+    try { await prepareProfile({ provider, home: account.home, sourceHome: registry.sourceHomes[provider], sourceEnvironment: registry.sourceEnvironment[provider], kind: account.kind }); } catch { throw new LauncherError("Account profile preparation failed; inspect shared provider configuration."); }
     // The plugin can release a new agent's binding while this waited, and then nothing keeps the profile from being removed or signed in again.
     if (!login) {
       let current;
@@ -51,6 +52,12 @@ async function main(): Promise<void> {
       if (!current.bindings.some(candidate => candidate.agentId === agentId)) throw new LauncherError("The account reservation was released while this agent started; launch refused.");
     }
     env = buildAccountEnv(provider, account.home, env);
+    if (provider === "claude" && account.kind === "apiKey") {
+      let key: string | null;
+      try { key = await readKeyFile(root, account.id); } catch { key = null; }
+      if (!key) throw new LauncherError("The API key is unavailable; replace the key in Accounts.");
+      env.ANTHROPIC_API_KEY = key;
+    }
   }
   if (login) args = provider === "claude" ? ["auth", "login", "--claudeai"] : args[2] === "--browser" ? ["login"] : ["login", "--device-auth"];
   const child = spawn(command[0], [...command.slice(1), ...args], { env, stdio: "inherit" });
