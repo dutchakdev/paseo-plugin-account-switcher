@@ -1,4 +1,4 @@
-import type { AccountKind, UsageSnapshot, UsageWindow } from "../shared/contracts";
+import type { AccountKind, Provider, UsageSnapshot, UsageWindow } from "../shared/contracts";
 
 export type SelectionAccount = { id: string; authStatus: string; loginToken?: string | null; kind?: AccountKind; models?: readonly string[] | null };
 export type Blocker = "exhausted" | "model";
@@ -43,6 +43,12 @@ function subscriptionContext(input: { accounts: readonly SelectionAccount[]; usa
 const openForKeys = (subs: readonly SelectionAccount[], snapshotOf: (id: string) => UsageSnapshot | undefined, subModel: string | null, now: number) =>
   !subs.some(account => signedIn(account) && blocker(snapshotOf(account.id), subModel, now) === null) &&
   subs.some(account => signedIn(account) && blocker(snapshotOf(account.id), subModel, now) === "exhausted");
+
+/** Whether paid API keys may be offered or bound for a provider: the opt-in and fallback are on and a default account exists.
+ * Automatic failover has its own further switch and is not part of this. */
+export function keysAllowed(registry: { keyFallback: Record<Provider, boolean>; fallback: Record<Provider, boolean>; defaults: Record<Provider, string | null> }, provider: Provider): boolean {
+  return registry.keyFallback[provider] && registry.fallback[provider] && registry.defaults[provider] !== null;
+}
 
 /** Whether no usable subscription remains and at least one signed-in subscription is exhausted,
  * opening paid API keys when the caller also opted in. */

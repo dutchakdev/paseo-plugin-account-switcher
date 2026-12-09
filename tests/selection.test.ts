@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blocker, defaultBlocker, keysOpen, launchOrder, returnTarget, room } from "../server/selection";
+import { keysAllowed, blocker, defaultBlocker, keysOpen, launchOrder, returnTarget, room } from "../server/selection";
 import type { UsageSnapshot, UsageWindow } from "../shared/contracts";
 
 const now = Date.parse("2026-10-27T12:00:00Z");
@@ -155,5 +155,15 @@ describe("going back from a key", () => {
     expect(returnTarget({ ...base, defaultId: null, returnTo: "k", usage: [snapshot("a", [window(100, earlier)], { status: "stale" })] })).toBe("a");
     expect(returnTarget({ ...base, returnTo: "a", usage: [snapshot("a", [window(10)], { status: "unavailable" })] })).toBeNull();
     expect(returnTarget({ defaultId: null, fromId: "k", returnTo: null, accounts: [key("k")], usage: [], model: null, now })).toBeNull();
+  });
+});
+
+describe("keysAllowed", () => {
+  const base = { keyFallback: { claude: true, codex: true }, fallback: { claude: true, codex: true }, defaults: { claude: "a", codex: null } };
+  it("needs the opt-in, fallback and a default account", () => {
+    expect(keysAllowed(base, "claude")).toBe(true);
+    expect(keysAllowed(base, "codex")).toBe(false);
+    expect(keysAllowed({ ...base, keyFallback: { claude: false, codex: true } }, "claude")).toBe(false);
+    expect(keysAllowed({ ...base, fallback: { claude: false, codex: true } }, "claude")).toBe(false);
   });
 });

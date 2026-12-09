@@ -763,6 +763,7 @@ describe("API key failover and return", () => {
     controller.readingListeners.clear();
     Object.assign(controller.registry, structuredClone(saved));
     controller.registry.accounts.push({ id: "k", label: "PayG", kind: "apiKey", source: "managed", provider: "codex", home: "/profiles/k", authStatus: "ready", loginToken: null, models: null });
+    controller.registry.defaults.codex = "work";
     readings(reading("work", 100), reading("second", 100), reading("system-codex", 100));
     cached();
   });
@@ -796,6 +797,24 @@ describe("API key failover and return", () => {
     expect(rows(appended).at(-1).data).toMatchObject({ state: "failed", toId: "k", toPaid: true, error: "Continue on an API key is off." });
     expect(controller.switchTo).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
+  });
+  it("aborts automatic failover onto a key when the default is cleared before switchTo", async () => {
+    controller.registry.keyFallback.codex = true;
+    controller.registry.autoFailover.codex = true;
+    controller.instance.ensureRuntime.mockImplementationOnce(async () => { controller.registry.defaults.codex = null; });
+    const { on } = startAll(), { appended, paseo } = paseoRecorder();
+    await on.get("agent.turn_ended")!(ended(), { paseo });
+    await vi.waitFor(() => expect(rows(appended).at(-1)?.data.state).toBe("failed"));
+    expect(rows(appended).at(-1).data).toMatchObject({ state: "failed", error: "Continue on an API key is off." });
+    expect(controller.switchTo).not.toHaveBeenCalled();
+  });
+  it("offers no key when keys are on but the provider has no default", async () => {
+    controller.registry.keyFallback.codex = true;
+    controller.registry.defaults.codex = null;
+    const { on } = startAll(), { appended, paseo } = paseoRecorder();
+    await on.get("agent.turn_ended")!(ended(), { paseo });
+    expect(rows(appended).at(-1).data).toMatchObject({ state: "none", toId: null });
+    expect(rows(appended).at(-1).data.toPaid).toBeUndefined();
   });
   it("exempts switching onto a key from the hourly automatic failover cap", async () => {
     controller.registry.keyFallback.codex = true;

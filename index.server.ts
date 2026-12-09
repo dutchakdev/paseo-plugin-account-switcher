@@ -9,6 +9,7 @@ import { profileEnv } from "./server/session-env";
 import { accountFrom, boundAccount, type Registry } from "./server/store";
 import { SwitchRefusal } from "./server/switching";
 import { appendAccountNote, appendFailoverRow } from "./server/timeline";
+import { keysAllowed } from "./server/selection";
 import { FAILOVER_KIND, type FailoverRow } from "./shared/failover";
 import type { AccountNote } from "./shared/timeline";
 
@@ -98,7 +99,7 @@ export default function contribute(server:PluginServerContext){
     await controller.ensureRuntime(paseo);
     if(done==="auto"&&row.toPaid&&provider){
      const current=await controller.store.read();
-     if(!(current.keyFallback[provider]&&current.fallback[provider]&&current.autoFailover[provider])){
+     if(!(keysAllowed(current,provider)&&current.autoFailover[provider])){
       await appendFailoverRow(paseo,agentId,{...row,state:"failed",error:"Continue on an API key is off."});
       return;
      }
@@ -233,7 +234,7 @@ export default function contribute(server:PluginServerContext){
    const latest=await controller.store.read();
    if(settled(latest)||boundAccount(latest,agent.id,provider)!==fromId)return;
    const model=snapshot?.agent.runtimeInfo?.model||snapshot?.agent.model||null,now=Date.now();
-   const decision=failoverDecision({currentId:fromId,accounts:latest.accounts.filter(a=>a.provider===provider),usage,model,now,keys:latest.keyFallback[provider]&&latest.fallback[provider]});
+   const decision=failoverDecision({currentId:fromId,accounts:latest.accounts.filter(a=>a.provider===provider),usage,model,now,keys:keysAllowed(latest,provider)});
    if(!decision)return;
    const offer=decision.kind==="offer"?latest.accounts.find(a=>a.id===decision.toId):undefined;
    const toPaid=offer?.kind==="apiKey";

@@ -610,6 +610,14 @@ describe("API key fallback and returnTo bookkeeping",()=>{
   }finally{log.mockRestore();}
  });
 
+ it("never binds a key for a provider without a default account",async()=>{
+  const {store,k,binding,service}=await keyPool();
+  await store.change(r=>{r.defaults.claude=null;});
+  await expect(service().bindNewAgent("no-default","claude")).resolves.toBeUndefined();
+  expect(await binding("no-default")).toBeUndefined();
+  expect(k.id).toBeDefined();
+ });
+
  it("refuses to start on the default when opt-in was turned off during the key check and the default itself is not ready",async()=>{
   const {store,a,k,binding,service}=await keyPool();
   const checked:string[]=[];

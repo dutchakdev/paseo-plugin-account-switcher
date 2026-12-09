@@ -131,5 +131,7 @@ describe("switcher candidate detail", () => {
   it("shows a key as paid and never as usage", () => {
     expect(switcherDetail(key, undefined, true, 0)).toBe(PAID_TAG);
     expect(switcherDetail(key, undefined, true, 0)).toContain(PAID_SHORT);
+    const snapshot = { accountId: "k", status: "ok", windows: [{ id: "w", label: "5-hour", usedPercent: 40, resetsAt: null, scope: "account", windowMinutes: 300 }] } as never;
+    expect(switcherDetail(key, snapshot, true, 0)).toBe(PAID_TAG);
   });
 });

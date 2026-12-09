@@ -5,7 +5,7 @@ import { Pressable, Text, View } from "react-native";
 import { applySwitch, cliName, missingCli, prepareSwitch, refreshUsage, setIntegration } from "../shared/contracts";
 import { body, Button, heading, InlineAction, muted, Notice, QuotaSummary, row, StatusDot, tabular } from "./components";
 import { useAccountsData, useAction, useNow } from "./data";
-import { accountStatus, currentAccount, currentAccountName, errorMessage, agentModel, idleForSwitch, isKey, PAID_TAG, providerName, supportedProvider, switcherCandidates, switcherDetail, switchRisk } from "./format";
+import { currentAccount, currentAccountName, errorMessage, agentModel, idleForSwitch, isKey, PAID_TAG, providerName, supportedProvider, switcherCandidates, switcherDetail, switchRisk } from "./format";
 import { accountAvailable } from "./login";
 
 type SwitcherCallbacks = { onChanged(): void; openAccounts(): void; runtimeError?: string | null };

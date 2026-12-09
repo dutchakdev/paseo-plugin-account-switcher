@@ -500,6 +500,14 @@ describe("AccountController API key lifecycle", () => {
     expect((await controller.store.read()).accounts.some(a => a.id === key.id)).toBe(true);
   });
 
+  it("closes Continue on an API key for a provider whose default is cleared", async () => {
+    const { controller } = await start();
+    await controller.setKeyFallback("claude", true);
+    await controller.setKeyFallback("codex", true);
+    await controller.setDefault("claude", null);
+    expect((await controller.store.read()).keyFallback).toEqual({ claude: false, codex: true });
+  });
+
   it("toggles keyFallback per provider", async () => {
     const { controller } = await start();
     expect((await controller.store.read()).keyFallback).toEqual({ claude: false, codex: false });

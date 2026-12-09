@@ -166,7 +166,7 @@ export class AccountController {
  }
  async setDefault(provider:Provider,id:string|null){
   await this.ready;
-  if(id===null){await this.store.change(r=>{r.defaults[provider]=null;});return;}
+  if(id===null){await this.store.change(r=>{r.defaults[provider]=null;r.keyFallback[provider]=false;});return;}
   const before=await this.store.read(),account=accountFrom(before,id);
   if(account.kind==="apiKey")throw new Error("An API key cannot be the default.");
   if(account.provider!==provider)throw new Error("The account belongs to another provider.");

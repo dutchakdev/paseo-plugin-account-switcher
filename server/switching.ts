@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BindingSchema, cliName, type Binding, type Provider, type UsageSnapshot } from "../shared/contracts";
-import { defaultBlocker, launchOrder, type Blocker } from "./selection";
+import { defaultBlocker, keysAllowed, launchOrder, type Blocker } from "./selection";
 import { AccountStore, accountFrom, type Registry, type StoredBinding } from "./store";
 
 export interface SwitchDependencies {
@@ -128,7 +128,7 @@ export class SwitchService {
    const evidence={defaultId:selected,accounts:state.accounts.filter(a=>a.provider===provider),usage,model,now:Date.now()};
    let chosen:string|undefined,defaultStatus:string|undefined;
    // With fallback off the default is binding, as before 0.7: the agent starts there or not at all.
-   for(const id of state.fallback[provider]?launchOrder({...evidence,keys:state.keyFallback[provider]}):[selected]){
+   for(const id of state.fallback[provider]?launchOrder({...evidence,keys:keysAllowed(state,provider)}):[selected]){
      const {authStatus}=await this.deps.checkAccount(id);
      if(id===selected)defaultStatus=authStatus;
      if(authStatus==="ready"){chosen=id;break;}
@@ -139,14 +139,14 @@ export class SwitchService {
    // must be known: it is checked now when this call has not reached it yet.
    if(chosenKey&&defaultStatus===undefined){
      const now=await this.deps.store.read();
-     if(!(now.keyFallback[provider]&&now.fallback[provider]))defaultStatus=(await this.deps.checkAccount(selected)).authStatus;
+     if(!keysAllowed(now,provider))defaultStatus=(await this.deps.checkAccount(selected)).authStatus;
    }
    // Only the official probe's `needs_auth` means sign-in; a timeout or an unknown answer is reported as unverified.
    const reason:Blocker|"sign-in"|"unverified"|"key"|null=chosen===selected?null:chosenKey?"key":defaultBlocker(evidence)??(defaultStatus==="needs_auth"?"sign-in":"unverified");
    const bound=await this.deps.store.change(r=>{
      if(!r.integration.enabled||!r.integration.providers.includes(provider)||r.bindings.some(b=>b.agentId===agentId))return;
      if(r.defaults[provider]!==selected)throw new SwitchRefusal("The default account changed; create the agent again.");
-     const optInOff=chosenKey&&!(r.keyFallback[provider]&&r.fallback[provider]);
+     const optInOff=chosenKey&&!keysAllowed(r,provider);
      if(optInOff&&defaultStatus!=="ready")throw new SwitchRefusal("The default account requires authentication. Sign in or select another default account.");
      const targetId=optInOff?selected:chosen;
      const finalReason:Blocker|"sign-in"|"unverified"|"key"|null=optInOff?(defaultBlocker(evidence)??null):reason;

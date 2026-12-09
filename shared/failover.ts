@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PAID_SUFFIX } from "./timeline";
 
 /** A plugin row in an agent's timeline after a turn failed on a used-up account: the offer to switch, then its outcome. */
 export const FAILOVER_KIND = "account-failover";
@@ -26,8 +27,6 @@ export const FailoverRowSchema = z.object({
   resumes: z.boolean().optional(),
 });
 export type FailoverRow = z.infer<typeof FailoverRowSchema>;
-
-const PAID_SUFFIX = " (API key, paid per token)";
 
 function targetName(row: Pick<FailoverRow, "to" | "toPaid">): string {
   if (!row.to) return "another account";

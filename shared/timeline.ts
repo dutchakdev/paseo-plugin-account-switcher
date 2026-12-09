@@ -24,7 +24,7 @@ const why: Record<NonNullable<AccountNote["reason"]>, (from: string) => string> 
   key: () => "every subscription is used up",
 };
 
-const PAID_SUFFIX = " (API key, paid per token)";
+export const PAID_SUFFIX = " (API key, paid per token)";
 
 export function noteText(note: AccountNote): string {
   const to = note.toPaid ? `${note.to}${PAID_SUFFIX}` : note.to;
