@@ -47,6 +47,7 @@ Account Switcher 让你在 Paseo 中使用多个 Claude 和 ChatGPT/Codex 订阅
 
 ## dutchakdev 的其他插件
 
+- [Machine Cleaner](https://github.com/dutchakdev/paseo-plugin-machine-cleaner)：查找孤立的 Paseo 工作树、插件残留和开发缓存，并在确认后清理选中的项目。
 - [Machine Status](https://paseo.sh/zh-CN/plugins/dutchakdev/machine-status)：显示守护进程所在 Mac 的负载、内存、磁盘、智能体启动的端口和进程以及 Docker，并可清理开发缓存、经确认后停止进程。
 - [Mermaid](https://paseo.sh/zh-CN/plugins/dutchakdev/mermaid)：在聊天消息和 `.mmd` 文件中绘制 Mermaid 流程图和时序图，支持桌面端和移动端。
 - [secure-input](https://paseo.sh/zh-CN/plugins/dutchakdev/secure-input)：智能体通过表单向你索取密钥；每个值写入一个短期文件，智能体只移动该文件而不读取其内容。
