@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Claude agents on a managed account keep the `CLAUDE_CODE_ENTRYPOINT` label Paseo starts them with (`Paseo` since Paseo 0.19) instead of reporting `sdk-cli`. Sign-in still runs without it.
+
 ## 0.12.0 - 2026-12-09
 
 ### Added

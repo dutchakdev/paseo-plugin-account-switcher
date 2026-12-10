@@ -28,7 +28,7 @@ if (args.includes('status')) {
 } else if(args.includes('--wait')) {
  process.on('SIGTERM',()=>{console.log('terminated');process.exit(23)}); console.log('ready'); setInterval(()=>{},1000);
 } else {
- console.log(JSON.stringify({args,home:process.env.CODEX_HOME,claudeHome:process.env.CLAUDE_CONFIG_DIR,key:process.env.OPENAI_API_KEY,anthropicKey:process.env.ANTHROPIC_API_KEY,anthropicBaseUrl:process.env.ANTHROPIC_BASE_URL,anthropicAuthToken:process.env.ANTHROPIC_AUTH_TOKEN,custom:process.env.CUSTOM,electron:process.env.ELECTRON_RUN_AS_NODE??null,marker:process.env.ACCOUNT_SWITCHER_ELECTRON??null}));
+ console.log(JSON.stringify({args,home:process.env.CODEX_HOME,claudeHome:process.env.CLAUDE_CONFIG_DIR,key:process.env.OPENAI_API_KEY,anthropicKey:process.env.ANTHROPIC_API_KEY,anthropicBaseUrl:process.env.ANTHROPIC_BASE_URL,anthropicAuthToken:process.env.ANTHROPIC_AUTH_TOKEN,custom:process.env.CUSTOM,electron:process.env.ELECTRON_RUN_AS_NODE??null,marker:process.env.ACCOUNT_SWITCHER_ELECTRON??null,entrypoint:process.env.CLAUDE_CODE_ENTRYPOINT??null,parentSession:process.env.CLAUDECODE??null}));
  process.stdin.pipe(process.stdout);
 }
 `);
@@ -92,6 +92,17 @@ describe("standalone native-provider launcher", () => {
     expect(receipt).toMatchObject({ accountId: account.id, launchToken: "launch-1" }); expect(receipt.pid).toBeGreaterThan(0);
     expect(await readFile(join(account.home, "config.toml"), "utf8")).toContain('cli_auth_credentials_store = "file"');
     expect((await stat(launcherPath(root, "codex"))).mode & 0o777).toBe(0o700);
+  });
+
+  it("keeps the entrypoint Paseo names a Claude session with, and still drops the parent session marker", async () => {
+    const { root, store } = await fixture(); const account = await store.add("claude", "Work");
+    await mkdir(account.home, { recursive: true });
+    await store.prepare("agent-1", "claude", account.id);
+    await store.change(registry => { registry.bindings[0].launchAccountId = account.id; });
+    await writeLaunchers(store);
+    const result = await run(launcherPath(root, "claude"), [], { ...process.env, PASEO_AGENT_ID: "agent-1", CLAUDE_CODE_ENTRYPOINT: "Paseo", CLAUDECODE: "1" });
+    expect(result.code).toBe(0); expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout)).toMatchObject({ claudeHome: account.home, entrypoint: "Paseo", parentSession: null });
   });
 
   it("preserves original environment and command arguments for unmanaged sessions", async () => {
