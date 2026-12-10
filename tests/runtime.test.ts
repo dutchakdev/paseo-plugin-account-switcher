@@ -94,7 +94,7 @@ describe("standalone native-provider launcher", () => {
     expect((await stat(launcherPath(root, "codex"))).mode & 0o777).toBe(0o700);
   });
 
-  it("keeps the entrypoint Paseo names a Claude session with, and still drops the parent session marker", async () => {
+  it("keeps an entrypoint label contributed at session open, and still drops the parent session marker", async () => {
     const { root, store } = await fixture(); const account = await store.add("claude", "Work");
     await mkdir(account.home, { recursive: true });
     await store.prepare("agent-1", "claude", account.id);

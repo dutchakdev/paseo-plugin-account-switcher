@@ -51,8 +51,8 @@ async function main(): Promise<void> {
       try { current = await readRegistry(root); } catch { throw new LauncherError("Account registry is missing or corrupt; launch refused."); }
       if (!current.bindings.some(candidate => candidate.agentId === agentId)) throw new LauncherError("The account reservation was released while this agent started; launch refused.");
     }
-    // Paseo clears the parent session's variables and then names its own Claude sessions with this label (0.19+);
-    // carry it over so the CLI does not fall back to sdk-cli.
+    // Paseo clears the parent session's variables; a session-open plugin can then contribute an explicit
+    // entrypoint label (getpaseo/paseo#8164). Carry it over so the CLI does not fall back to sdk-cli.
     const entrypoint = provider === "claude" && !login ? env.CLAUDE_CODE_ENTRYPOINT : undefined;
     env = buildAccountEnv(provider, account.home, env);
     if (entrypoint) env.CLAUDE_CODE_ENTRYPOINT = entrypoint;
