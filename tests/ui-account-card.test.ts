@@ -11,13 +11,14 @@ const fixture=vi.hoisted(()=>{
   };
 });
 vi.mock("react",async original=>({...await original<typeof import("react")>(),useState:fixture.useState,useEffect:()=>{}}));
-vi.mock("react-native",()=>({View:"View",Text:"Text",TextInput:"TextInput",Pressable:"Pressable"}));
+vi.mock("react-native",()=>({View:"View",Text:"Text",TextInput:"TextInput",Pressable:"Pressable",Platform:{OS:"web"},Linking:{openURL:vi.fn()}}));
 vi.mock("@getpaseo/plugin/client",()=>({useRpc:(contract:{name:string})=>(input:unknown)=>fixture.rpc(contract.name,input)}));
 vi.mock("@getpaseo/plugin/client/react-native",()=>({Icon:"Icon",Modal:Object.assign(()=>null,{Content:()=>null})}));
 vi.mock("@getpaseo/plugin/client/ui",()=>({SettingsCard:"SettingsCard",SettingsSwitch:"SettingsSwitch",SettingsAction:"SettingsAction"}));
 vi.mock("../client/data",()=>({useAction:()=>({isPending:false,error:null,run:(action:()=>Promise<unknown>)=>{fixture.runs.push(action());}})}));
 const {AccountCard}=await import("../client/account-card");
-const {Button}=await import("../client/components");
+const {Button,Field,QuotaSummary}=await import("../client/components");
+const {SettingsSwitch}=await import("@getpaseo/plugin/client/ui");
 
 type Node=ReactElement<{children?:unknown;label?:string;disabled?:boolean;onPress?():void}>;
 function elements(node:unknown):Node[]{
@@ -27,7 +28,7 @@ function elements(node:unknown):Node[]{
 }
 function button(tree:unknown,label:string){return elements(tree).find(e=>e.type===Button&&(e.props.label===label||e.props.children===label))!;}
 function text(tree:unknown){return elements(tree).flatMap(e=>[e.props.children].flat()).filter(c=>typeof c==="string").join(" ");}
-const account:Account={id:"work",provider:"claude",source:"managed",label:"Work",email:null,plan:null,authStatus:"ready",createdAt:"2026-11-06",login:null};
+const account:Account={id:"work",provider:"claude",kind:"subscription",source:"managed",label:"Work",email:null,plan:null,authStatus:"ready",createdAt:"2026-11-06",login:null};
 function mount(compact=false,source:Account["source"]="managed"){
   const state={defaults:{claude:"work",codex:null},bindings:[]} as unknown as AccountState;
   const props={account:{...account,source},state,snapshot:undefined,checksOff:false,now:Date.now(),theme:{colors:{}},layout:{compact},host:{id:"host"},onChanged:vi.fn(),onStarted:vi.fn(),onResume:vi.fn()};
@@ -70,5 +71,70 @@ describe("account actions",()=>{
     expect(fixture.rpc).toHaveBeenCalledExactlyOnceWith("auth.check",{accountId:"work"});
     expect(text(render())).toContain("Sign-in confirmed.");
     expect(text(render())).not.toContain("Finish signing in in your browser");
+  });
+});
+
+function mountKey(patch:Partial<Account>={},statePatch:Partial<AccountState>={}){
+  const keyAccount:Account={
+    id:"backup",provider:"claude",kind:"apiKey",keyHint:"…a1b2",source:"managed",label:"Backup",
+    email:null,plan:"API key",authStatus:"ready",createdAt:"2026-12-08",login:null,...patch,
+  };
+  const state={defaults:{claude:null,codex:null},bindings:[],...statePatch} as unknown as AccountState;
+  const props={account:keyAccount,state,snapshot:undefined,checksOff:false,now:Date.now(),theme:{colors:{}},layout:{compact:false},host:{id:"host"},onChanged:vi.fn(),onStarted:vi.fn(),onResume:vi.fn()};
+  const render=()=>{fixture.render();return AccountCard(props as never);};
+  return {render,props};
+}
+
+describe("API key card",()=>{
+  it("shows a key card with its paid tag, spend-limit note, and no limits, sign-in or default action",()=>{
+    const tree=mountKey({kind:"apiKey",keyHint:"…a1b2"}).render();
+    expect(text(tree)).toContain("API key · paid per token · …a1b2");
+    expect(text(tree)).toContain("Key valid");
+    expect(text(tree)).toContain("Balance not available. Set a monthly spend limit in the Claude Console to your monthly credits.");
+    expect(elements(tree).some(e=>e.type===QuotaSummary)).toBe(false);
+    expect(elements(tree).some(e=>e.type===SettingsSwitch)).toBe(false);
+    expect(button(tree,"Make default")).toBeUndefined();
+    expect(button(tree,"Sign in")).toBeUndefined();
+    expect(button(tree,"Manage Backup")).toBeUndefined();
+    expect(button(tree,"Check")).toBeDefined();
+    expect(button(tree,"Replace key")).toBeDefined();
+    expect(button(tree,"Rename")).toBeDefined();
+    expect(button(tree,"Remove")).toBeDefined();
+  });
+
+  it("uses OpenAI Platform in the spend-limit sentence for Codex keys",()=>{
+    const tree=mountKey({provider:"codex",keyHint:"…9f0e"}).render();
+    expect(text(tree)).toContain("Balance not available. In the OpenAI Platform, set a monthly spend limit to your monthly credits and turn on Enforce a hard limit.");
+  });
+
+  it("checks a key via auth.check and reports the result in key terms",async()=>{
+    const {render,props}=mountKey();
+    fixture.rpc.mockResolvedValueOnce({...props.account,authStatus:"needs_auth"});
+    button(render(),"Check").props.onPress!();
+    await Promise.all(fixture.runs);
+    expect(fixture.rpc).toHaveBeenCalledExactlyOnceWith("auth.check",{accountId:"backup"});
+    const after=text(render());
+    expect(after).toContain("The key was rejected.");
+    expect(after).not.toContain("Sign-in");
+  });
+
+  it("opens Replace key with the next-start note and allows renaming and removing",async()=>{
+    const {render}=mountKey();
+    button(render(),"Replace key").props.onPress!();
+    expect(text(render())).toContain("Running agents use the new key from their next start.");
+
+    button(render(),"Rename").props.onPress!();
+    const field=elements(render()).find(e=>e.type===Field) as ReactElement<{onChangeText?(value:string):void}>;
+    field.props.onChangeText!("Fallback");
+    button(render(),"Save").props.onPress!();
+    await Promise.all(fixture.runs);
+    expect(fixture.rpc).toHaveBeenCalledWith("accounts.rename",{accountId:"backup",label:"Fallback"});
+
+    button(render(),"Remove").props.onPress!();
+    const confirm=render();
+    expect(text(confirm)).not.toContain("saved sign-in");
+    button(confirm,"Remove account").props.onPress!();
+    await Promise.all(fixture.runs);
+    expect(fixture.rpc).toHaveBeenLastCalledWith("accounts.remove",{accountId:"backup"});
   });
 });

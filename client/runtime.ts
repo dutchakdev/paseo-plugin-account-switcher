@@ -1,7 +1,7 @@
 import type { PluginButtonIcon, PluginButtonRegistration, PluginClientContext } from "@getpaseo/plugin/client";
 import { listAccounts, listUsage, setDefaultAccount, type AccountState, type UsageSnapshot } from "../shared/contracts";
 import { defaultCommands } from "./command";
-import { currentAccount, currentAccountName, errorMessage, supportedProvider, usageSummary } from "./format";
+import { currentAccount, currentAccountName, errorMessage, isKey, PAID_SHORT, supportedProvider, usageSummary } from "./format";
 
 // npm installs omit devDependencies, so `@getpaseo/client` types are named through the host SDK entry.
 type PaseoAgent = Awaited<ReturnType<PluginClientContext["paseo"]["agents"]["list"]>>["entries"][number]["agent"];
@@ -66,7 +66,7 @@ export function createClientRuntime(client: PluginClientContext, icon: PluginBut
     }
     const current = state ? currentAccount(state, agent.id, provider) : undefined;
     const binding = state?.bindings.find((item) => item.agentId === agent.id && item.provider === provider);
-    const summary = usageSummary(usage.find((item) => item.accountId === current?.id));
+    const summary = current && isKey(current) ? PAID_SHORT : usageSummary(usage.find((item) => item.accountId === current?.id));
     const label = !state ? "Account · loading…" : `${currentAccountName(state, agent.id, provider)} · ${summary}${binding?.pendingAccountId ? " →" : ""}${dataError ? " · error" : ""}`;
     const title = `${label}. Choose an account and view limits`;
     if (existing?.workspaceId === agent.workspaceId) { existing.registration.update({ title, label }); return; }

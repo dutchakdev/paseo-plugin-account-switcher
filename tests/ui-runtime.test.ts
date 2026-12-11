@@ -15,11 +15,11 @@ const agent = { id: "agent-1", workspaceId: "workspace-1", provider: "claude", s
 const page = { entries: [{ agent }], pageInfo: { hasMore: false, nextCursor: null } } as Awaited<ReturnType<PluginClientContext["paseo"]["agents"]["list"]>>;
 const state: AccountState = {
   accounts: [
-    { id: "system-claude", provider: "claude", source: "system", label: "System", authStatus: "ready", email: null, plan: null, createdAt: "2026-09-15" },
-    { id: "account-2", provider: "claude", source: "managed", label: "Team", authStatus: "ready", email: null, plan: null, createdAt: "2026-09-15" },
+    { id: "system-claude", provider: "claude", kind: "subscription", source: "system", label: "System", authStatus: "ready", email: null, plan: null, createdAt: "2026-09-15" },
+    { id: "account-2", provider: "claude", kind: "subscription", source: "managed", label: "Team", authStatus: "ready", email: null, plan: null, createdAt: "2026-09-15" },
   ],
   bindings: [{ agentId: agent.id, provider: "claude", currentAccountId: "system-claude", pendingAccountId: "account-2", status: "ready", error: null }],
-  defaults: { claude: null, codex: null }, fallback: { claude: true, codex: true }, autoFailover: { claude: false, codex: false }, integration: { enabled: true, error: null }, providers: { claude: { available: true, integrated: true }, codex: { available: true, integrated: true } },
+  defaults: { claude: null, codex: null }, fallback: { claude: true, codex: true }, autoFailover: { claude: false, codex: false }, keyFallback: { claude: false, codex: false }, integration: { enabled: true, error: null }, providers: { claude: { available: true, integrated: true }, codex: { available: true, integrated: true } },
 };
 
 function harness(listResult: Promise<unknown> = Promise.resolve(page), accountState = state) {

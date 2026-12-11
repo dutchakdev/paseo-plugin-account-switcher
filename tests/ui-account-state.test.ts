@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { accountRemovalBlockers, signInFeedback, visibleSignInFeedback } from "../client/account-state";
 import type { Account, AccountState } from "../shared/contracts";
 
-const account: Account = { id: "account", provider: "claude", source: "managed", label: "Work", email: null, plan: null, authStatus: "ready", createdAt: "2026-11-06", login: null };
+const account: Account = { id: "account", provider: "claude", kind: "subscription", source: "managed", label: "Work", email: null, plan: null, authStatus: "ready", createdAt: "2026-11-06", login: null };
 const state = { defaults: { claude: null, codex: null }, bindings: [] } as unknown as AccountState;
 
 describe("account recovery guidance", () => {

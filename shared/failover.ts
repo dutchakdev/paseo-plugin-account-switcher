@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PAID_SUFFIX } from "./timeline";
 
 /** A plugin row in an agent's timeline after a turn failed on a used-up account: the offer to switch, then its outcome. */
 export const FAILOVER_KIND = "account-failover";
@@ -16,6 +17,8 @@ export const FailoverRowSchema = z.object({
   fromId: z.string().optional(),
   to: z.string().nullable(),
   toId: z.string().nullable(),
+  // true when `to` is an API key (billed per token). Rows from before this field name subscriptions.
+  toPaid: z.boolean().optional(),
   // When the account that ran out is usable again; null when the provider gave no time.
   resetsAt: z.string().nullable(),
   error: z.string().nullable(),
@@ -25,21 +28,30 @@ export const FailoverRowSchema = z.object({
 });
 export type FailoverRow = z.infer<typeof FailoverRowSchema>;
 
+function targetName(row: Pick<FailoverRow, "to" | "toPaid">): string {
+  if (!row.to) return "another account";
+  return row.toPaid ? `${row.to}${PAID_SUFFIX}` : row.to;
+}
+
 /** The row's sentence. `formatTime` turns the reset time into a local one, so the text stays testable. */
 export function failoverText(row: FailoverRow, formatTime: (value: string) => string): string {
   const used = `${row.from}'s limit is used up${row.resetsAt ? ` until ${formatTime(row.resetsAt)}` : ""}.`;
-  const to = row.to ?? "another account";
+  const to = targetName(row);
   switch (row.state) {
     case "offered": return used;
     case "none": return `${used} No other account has room.`;
     case "switching": return `Switching from ${row.from} to ${to}…`;
     case "switched": return `Switched from ${row.from} to ${to}.`;
-    case "auto": return `Switched automatically from ${row.from} to ${to}.${row.resumes === false ? ` Your next message runs on ${to}.` : ""}`;
+    case "auto": {
+      const movesBack = row.toPaid ? ` It moves back when ${row.from}'s limit resets.` : "";
+      const nextMessage = row.resumes === false ? ` Your next message runs on ${to}.` : "";
+      return `Switched automatically from ${row.from} to ${to}.${movesBack}${nextMessage}`;
+    }
     case "failed": return `Could not switch to ${to}: ${row.error ?? "the switch failed."}`;
   }
 }
 
 /** The row's button: only an open offer has one. */
 export function failoverAction(row: FailoverRow): { label: string; accountId: string } | null {
-  return row.state === "offered" && row.to && row.toId ? { label: `Switch to ${row.to} and continue`, accountId: row.toId } : null;
+  return row.state === "offered" && row.to && row.toId ? { label: `Switch to ${targetName(row)} and continue`, accountId: row.toId } : null;
 }

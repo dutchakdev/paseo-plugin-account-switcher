@@ -13,8 +13,8 @@ const otherClaudeIdentity = `claude:${"fedcba9876543210".repeat(4)}`;
 const codexIdentity = "5c1f8a52-47b5-4f0e-9a9a-6d7d51b3e2c4";
 
 const account = (overrides: Partial<StoredAccount> & Pick<StoredAccount, "id">): StoredAccount => ({
-  provider: "claude", label: overrides.id, source: "managed", email: null, plan: null, authStatus: "ready",
-  createdAt: "2026-10-01T00:00:00.000Z", home: `/profiles/${overrides.id}`, identityKey: claudeIdentity, generation: 1, loginToken: null,
+  provider: "claude", label: overrides.id, kind: "subscription", source: "managed", email: null, plan: null, authStatus: "ready",
+  createdAt: "2026-10-01T00:00:00.000Z", home: `/profiles/${overrides.id}`, identityKey: claudeIdentity, generation: 1, loginToken: null, models: null,
   ...overrides,
 });
 const registry = (...accounts: StoredAccount[]) => ({ accounts, integration: { enabled: false, error: null, providers: ["claude", "codex"] } as Registry["integration"] });
@@ -123,6 +123,15 @@ describe("discoverAccounts", () => {
   it("lists one entry when two accounts are signed in with the same login", () => {
     const first = account({ id: "first", identityKey: otherClaudeIdentity }), second = account({ id: "second", identityKey: otherClaudeIdentity });
     expect(discoverAccounts(registry(first, second), global).map(a => a.input)).toEqual([{ accountId: "first" }]);
+  });
+  it("skips API key accounts", () => {
+    const claudeKey = account({ id: "key-claude", provider: "claude", kind: "apiKey", label: "Claude Key", identityKey: "apikey:0123456789abcdef" });
+    const codexKey = account({ id: "key-codex", provider: "codex", kind: "apiKey", label: "Codex Key", identityKey: "apikey:fedcba9876543210" });
+    const work = account({ id: "work", label: "Work", identityKey: otherClaudeIdentity });
+    const state = registry(system, work, claudeKey, codexKey);
+    expect(discoverAccounts(state, global).map(a => a.input)).toEqual([{ accountId: "work" }]);
+    state.integration = { enabled: true, error: null, providers: ["claude", "codex"] };
+    expect(discoverAccounts(state, global).map(a => a.input)).toEqual([{ accountId: "work" }, { accountId: "system-claude" }]);
   });
   it("leaves the session scope to Paseo's own source", () => {
     const work = account({ id: "work", identityKey: otherClaudeIdentity });

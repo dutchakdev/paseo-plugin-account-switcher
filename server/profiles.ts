@@ -2,7 +2,7 @@ import { lstat, mkdir, readFile, realpath, symlink, rm } from "node:fs/promises"
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import TOML from "@iarna/toml";
-import type { Provider } from "../shared/contracts";
+import type { AccountKind, Provider } from "../shared/contracts";
 import { atomicWrite, isMissing } from "./files";
 
 const AUTH_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "ANTHROPIC_PROFILE", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY", "CODEX_API_BASE_URL", "OPENAI_ORG_ID", "OPENAI_ORGANIZATION"];
@@ -82,17 +82,32 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export async function prepareProfile({ provider, home, sourceHome, sourceEnvironment=process.env }: { provider: Provider; home: string; sourceHome: string;sourceEnvironment?:NodeJS.ProcessEnv }): Promise<void> {
+export async function prepareProfile({ provider, home, sourceHome, sourceEnvironment=process.env, kind="subscription" }: { provider: Provider; home: string; sourceHome: string; sourceEnvironment?: NodeJS.ProcessEnv; kind?: AccountKind }): Promise<void> {
   if (resolve(home) === resolve(sourceHome)) return;
   await mkdir(home, { recursive: true, mode: 0o700 });
   if (provider === "codex") {
     for (const name of ["sessions", "archived_sessions", "thread-writer-locks", ".tmp"]) await linkDirectory(home, sourceHome, name, true);
     for (const name of ["skills", "rules", "memories", "plugins", "vendor_imports"]) await linkDirectory(home, sourceHome, name, false);
     const text = await readOptional(join(sourceHome, "config.toml"));
-    const config = text === null ? {} : TOML.parse(text);
-    assertCodexSettings(config);
-    config.cli_auth_credentials_store = "file";
-    config.sqlite_home = typeof config.sqlite_home === "string" ? resolve(sourceHome,config.sqlite_home) : sourceHome;
+    const parsed = text === null ? {} : TOML.parse(text);
+    assertCodexSettings(parsed);
+    const config: TOML.JsonMap = {
+      ...parsed,
+      cli_auth_credentials_store: "file",
+      sqlite_home: typeof parsed.sqlite_home === "string" ? resolve(sourceHome, parsed.sqlite_home) : sourceHome,
+    };
+    if (kind === "apiKey") {
+      config.forced_login_method = "api";
+      if (record(parsed.profiles)) {
+        const profiles: TOML.JsonMap = {};
+        for (const [name, profile] of Object.entries(parsed.profiles)) {
+          profiles[name] = record(profile) && Object.hasOwn(profile, "forced_login_method")
+            ? { ...profile, forced_login_method: "api" } as TOML.JsonMap
+            : profile as TOML.AnyJson;
+        }
+        config.profiles = profiles;
+      }
+    }
     await writeChanged(join(home, "config.toml"), TOML.stringify(config));
     for (const name of ["AGENTS.md", "AGENTS.override.md"]) {
       const text = await readOptional(join(sourceHome, name));

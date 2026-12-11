@@ -4,7 +4,7 @@ import { addOrResumeLogin } from "../client/login";
 import { targetSlop, TOUCH_TARGET } from "../client/format";
 
 const account: Account = {
-  id: "created-account", provider: "codex", source: "managed", label: "Team", email: null, plan: null,
+  id: "created-account", provider: "codex", kind: "subscription", source: "managed", label: "Team", email: null, plan: null,
   authStatus: "needs_auth", createdAt: "2026-09-16T00:00:00Z", login: null,
 };
 const session: LoginSession = { id: "login-session", accountId: account.id, provider: "codex", mode: "device", status: "waiting", authorizationUrl: "https://auth.openai.com/codex/device", userCode: "EXAMPLE-CODE", canSubmitCode: false, error: null, expiresAt: null };
