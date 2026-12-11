@@ -19,10 +19,15 @@ export function registerAccountsScreen(client: PluginClientContext, Component: F
     ? client.addScreen({ id: SCREEN_ID, title: TITLE, Component })
     // A surface has no params; the screen component still gets the empty ones it was typed for.
     : client.addSurface(SCREEN_ID, (props: PluginSurfaceProps) => createElement(Component, { ...props, params: {} }));
-  const removeRow = typeof client.addSidebarHeaderItem === "function"
-    ? client.addSidebarHeaderItem({ id: SCREEN_ID, title: TITLE, Component: AccountsSidebarRow })
-    : client.addSidebarItem({ id: SCREEN_ID, title: TITLE, icon: ICON, surface: SCREEN_ID });
-  return () => { removeRow(); removeScreen(); };
+  try {
+    const removeRow = typeof client.addSidebarHeaderItem === "function"
+      ? client.addSidebarHeaderItem({ id: SCREEN_ID, title: TITLE, Component: AccountsSidebarRow })
+      : client.addSidebarItem({ id: SCREEN_ID, title: TITLE, icon: ICON, surface: SCREEN_ID });
+    return () => { try { removeRow(); } finally { removeScreen(); } };
+  } catch (error) {
+    removeScreen();
+    throw error;
+  }
 }
 
 // Called on the object, not on detached methods: the app's functions may rely on their receiver.

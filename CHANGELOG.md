@@ -4,7 +4,8 @@
 
 ### Fixed
 
-- Claude agents on a managed account keep the `CLAUDE_CODE_ENTRYPOINT` label Paseo starts them with (`Paseo` since Paseo 0.19) instead of reporting `sdk-cli`. Sign-in still runs without it.
+- The Usage view prefers a verified account when copies of the same login have different sign-in states. Accounts cleans up its screen when the sidebar fails to register.
+- Claude agents on a managed account keep the `CLAUDE_CODE_ENTRYPOINT` label Paseo starts them with (for example, `Paseo` from the optional entrypoint plugin) instead of reporting `sdk-cli`. Sign-in still runs without it.
 
 ## 0.12.0 - 2026-12-09
 
