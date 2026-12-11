@@ -3,7 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import type { Account, LoginSession } from "../shared/contracts";
 import { canCancelSignIn, closeSignInTarget, signInPollInterval, signInQueryKey, signInQueryOptions, submitSignInCode, visibleSignInTarget, type SignInTarget } from "../client/sign-in-state";
 
-const account: Account = { id: "account", provider: "claude", label: "Team", source: "managed", email: null, plan: null, authStatus: "needs_auth", createdAt: "2026-09-16" };
+const account: Account = { id: "account", provider: "claude", kind: "subscription", label: "Team", source: "managed", email: null, plan: null, authStatus: "needs_auth", createdAt: "2026-09-16" };
 const waiting: LoginSession = { id: "session", accountId: account.id, provider: "claude", mode: "browser", status: "waiting", authorizationUrl: "https://claude.ai/oauth/authorize?state=fixture", userCode: null, canSubmitCode: true, error: null, expiresAt: null };
 const target = (patch: Partial<SignInTarget> = {}): SignInTarget => ({ account, hostId: "host", sessionId: waiting.id, initial: waiting, autoOpen: false, ...patch });
 const caches: QueryClient[] = [];

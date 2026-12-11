@@ -644,7 +644,7 @@ describe("confirmation token lifecycle", () => {
       await store.change(r => {
         r.integration.enabled = true;
         for (const a of r.accounts) a.authStatus = "ready";
-        r.bindings.push({ agentId: "agent-1", provider: "codex", currentAccountId: null, pendingAccountId: null, launchAccountId: work.id, launchToken: token, status: "ready", error: null, registrationObserved: true });
+        r.bindings.push({ agentId: "agent-1", provider: "codex", currentAccountId: null, pendingAccountId: null, launchAccountId: work.id, launchToken: token, status: "ready", error: null, registrationObserved: true, returnTo: null });
       });
       await mkdir(join(home, "receipts"), { recursive: true });
       await writeFile(join(home, "receipts", "agent-1.json"), JSON.stringify({ accountId: work.id, launchToken: token }));

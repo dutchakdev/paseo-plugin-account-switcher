@@ -10,7 +10,7 @@ const snapshot = (patch: Partial<UsageSnapshot>): UsageSnapshot => ({
   fetchedAt: "2026-09-16T11:58:00Z", checkedAt: "2026-09-16T11:58:00Z", nextRetryAt: null, error: null, ...patch,
 });
 const account = (patch: Partial<Account>): Account => ({
-  id: "a", provider: "claude", source: "managed", label: "Team", email: null, plan: null, authStatus: "ready", createdAt: "2026-09-15", login: null, ...patch,
+  id: "a", provider: "claude", kind: "subscription", source: "managed", label: "Team", email: null, plan: null, authStatus: "ready", createdAt: "2026-09-15", login: null, ...patch,
 });
 
 describe("compact quota layout", () => {

@@ -11,6 +11,7 @@ const snapshot = (accountId: string, windows: UsageWindow[], extra: Partial<Usag
   fetchedAt: earlier, checkedAt: earlier, nextRetryAt: null, error: null, ...extra,
 });
 const ready = (id: string) => ({ id, authStatus: "ready", loginToken: null });
+const key = (id: string, models: string[] | null = null) => ({ id, authStatus: "ready", loginToken: null, kind: "apiKey" as const, models });
 const decide = (input: Partial<Parameters<typeof failoverDecision>[0]> & Pick<Parameters<typeof failoverDecision>[0], "accounts" | "usage">) =>
   failoverDecision({ currentId: "current", model: null, now, ...input });
 
@@ -91,6 +92,19 @@ describe("whether a failed turn ran out of its account's limit", () => {
     expect(decide({ accounts, usage: [snapshot("current", [window(100, soon)], { usageAllowed: false }), ...spares] })).toEqual({ kind: "offer", fromId: "current", toId: "roomy", resetsAt: soon });
     // A window that already reset says nothing about when the verdict lifts.
     expect(decide({ accounts, usage: [snapshot("current", [window(100, earlier)], { usageAllowed: false }), ...spares] })).toEqual({ kind: "offer", fromId: "current", toId: "roomy", resetsAt: null });
+  });
+  it("offers a key when no subscription has room and keys are on", () => {
+    const accounts = [ready("a"), ready("b"), key("k")], usage = [snapshot("a", [window(100)]), snapshot("b", [window(100)])];
+    expect(failoverDecision({ currentId: "a", accounts, usage, model: null, now, keys: true })).toMatchObject({ kind: "offer", toId: "k" });
+    expect(failoverDecision({ currentId: "a", accounts, usage, model: null, now })).toMatchObject({ kind: "none" });
+  });
+  it("offers a subscription before a key even when keys are on", () => {
+    const accounts = [ready("a"), ready("b"), key("k")], usage = [snapshot("a", [window(100)]), snapshot("b", [window(50)])];
+    expect(failoverDecision({ currentId: "a", accounts, usage, model: null, now, keys: true })).toMatchObject({ kind: "offer", toId: "b" });
+  });
+  it("offers nothing from a key: it has no readings", () => {
+    expect(failoverDecision({ currentId: "k", accounts: [ready("a"), key("k")], usage: [], model: null, now, keys: true })).toBeNull();
+    expect(failoverDecision({ currentId: "k", accounts: [ready("a"), key("k")], usage: [snapshot("k", [window(100)])], model: null, now, keys: true })).toBeNull();
   });
 });
 
@@ -180,5 +194,30 @@ describe("when the plugin may switch an agent on its own", () => {
     expect(guard.hasTurn("agent", "t2", t0 + minute)).toBe(false);
     expect(guard.hasTurn("other", "t1", t0 + minute)).toBe(false);
     expect(guard.hasTurn("agent", "t1", t0 + hour)).toBe(false);
+  });
+  it("never blocks or counts moves onto a key", () => {
+    const guard = new AutoFailoverGuard();
+    for (const turn of ["t1", "t2", "t3"]) guard.record("ag", turn, turn === "t2" ? "b" : "a", turn === "t2" ? "a" : "b", t0);
+    expect(guard.allow("ag", "t4", "a", "b", t0)).toBe(false);            // cap reached, unchanged
+    expect(guard.allow("ag", "t4", "a", "k", t0, true)).toBe(true);       // a key is exempt
+    guard.record("ag", "t4", "a", "k", t0, true);
+    expect(guard.hasTurn("ag", "t4", t0)).toBe(true);
+    expect(guard.allow("ag", "t4", "a", "k", t0, true)).toBe(false);      // still one per turn
+    expect(guard.allow("ag", "t4", "k", "c", t0)).toBe(false);            // exempt switch still blocks same turn
+    expect(guard.allow("ag", "t5", "k", "k", t0, true)).toBe(false);      // still refuses same account
+  });
+  it("keeps exempt switches out of the hourly cap and the left-within-the-hour list", () => {
+    const guard = new AutoFailoverGuard();
+    guard.record("ag", "t1", "a", "b", t0);
+    guard.record("ag", "t2", "b", "c", t0 + minute);
+    guard.record("ag", "t3", "c", "k", t0 + 2 * minute, true);
+    expect(guard.allow("ag", "t4", "d", "e", t0 + 3 * minute)).toBe(true);       // only two counted switches
+    expect(guard.allow("ag", "t4", "k", "c", t0 + 3 * minute)).toBe(true);       // leaving c onto a key did not blacklist c
+    expect(guard.allow("ag", "t3", "k", "c", t0 + 3 * minute)).toBe(false);      // same turn still blocked
+    expect(guard.allow("ag", "t1", "b", "k", t0 + 3 * minute, true)).toBe(false); // non-exempt switch still blocks same turn
+    // Exempt move is also not blocked by an account left within the hour.
+    const bounced = new AutoFailoverGuard();
+    bounced.record("ag", "t1", "k", "a", t0);
+    expect(bounced.allow("ag", "t2", "a", "k", t0 + minute, true)).toBe(true);
   });
 });

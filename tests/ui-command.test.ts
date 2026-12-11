@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import { PAID_TAG } from "../client/format";
 import { defaultCommands, resolveAccountArgument, runAccountCommand, type AccountCommandDependencies } from "../client/command";
 import type { Account, AccountState } from "../shared/contracts";
 
 const account = (id: string, label: string, provider: "claude" | "codex" = "codex", extra: Partial<Account> = {}): Account =>
-  ({ id, provider, label, source: "managed", email: null, plan: null, authStatus: "ready", createdAt: "2026-10-27T00:00:00Z", ...extra });
+  ({ id, provider, label, kind: "subscription", source: "managed", email: null, plan: null, authStatus: "ready", createdAt: "2026-10-27T00:00:00Z", ...extra });
 const state = (accounts: Account[], defaults = { claude: null, codex: null } as AccountState["defaults"]): AccountState => ({
-  accounts, bindings: [], defaults, fallback: { claude: true, codex: true }, autoFailover: { claude: false, codex: false }, integration: { enabled: true, error: null },
+  accounts, bindings: [], defaults, fallback: { claude: true, codex: true }, autoFailover: { claude: false, codex: false }, keyFallback: { claude: false, codex: false }, integration: { enabled: true, error: null },
   providers: { claude: { available: true, integrated: true }, codex: { available: true, integrated: true } },
 });
 const accounts = [account("cli", "Current CLI · Codex", "codex", { source: "system" }), account("work", "Work"), account("workshop", "Workshop"), account("second", "Second"), account("claude", "Work", "claude")];
@@ -43,6 +44,23 @@ describe("/account arguments", () => {
   });
 });
 
+describe("/account names paid accounts as paid", () => {
+  const key = account("backup-key", "Backup", "codex", { kind: "apiKey", keyHint: "…a1b2", plan: "API key" });
+  const withKey = state([...accounts, key]);
+  it("tags a key in the list of accounts when the name matches nothing", () => {
+    const result = resolveAccountArgument(withKey, "codex", "nope");
+    expect(result).toMatchObject({ kind: "error" });
+    expect((result as { message: string }).message).toContain(`Backup (${PAID_TAG})`);
+    expect((result as { message: string }).message).toContain("Second,");
+  });
+  it("tags keys among several matches", () => {
+    const result = resolveAccountArgument(state([account("a", "Main"), { ...key, id: "k2", label: "Main key" }]), "codex", "main");
+    expect(result).toEqual({ kind: "account", account: expect.objectContaining({ id: "a" }) });
+    const several = resolveAccountArgument(state([account("a", "Mainline"), { ...key, id: "k2", label: "Mainkey" }]), "codex", "main");
+    expect((several as { message: string }).message).toContain(`Mainkey (${PAID_TAG})`);
+  });
+});
+
 describe("Command Center defaults", () => {
   it("offers each signed-in account that is not already its provider's default", () => {
     const items = defaultCommands(state(accounts, { claude: null, codex: "second" }));
@@ -50,6 +68,19 @@ describe("Command Center defaults", () => {
       "Make “Current CLI · Codex” the Codex default", "Make “Work” the Codex default", "Make “Workshop” the Codex default", "Make “Work” the Claude default",
     ]);
     expect(items[0]).toMatchObject({ id: "default-cli", provider: "codex", accountId: "cli" });
+  });
+
+  it("skips API key accounts because a key cannot be the default", () => {
+    const stateWithKey = state([
+      ...accounts,
+      account("backup-key", "Backup", "claude", { kind: "apiKey", keyHint: "…a1b2", plan: "API key" }),
+      account("codex-key", "Codex Key", "codex", { kind: "apiKey", keyHint: "…c3d4", plan: "API key" }),
+    ]);
+    const items = defaultCommands(stateWithKey);
+    expect(items.some((command) => command.accountId === "backup-key")).toBe(false);
+    expect(items.some((command) => command.accountId === "codex-key")).toBe(false);
+    expect(items.some((command) => command.accountId === "work")).toBe(true);
+    expect(items.some((command) => command.accountId === "claude")).toBe(true);
   });
 });
 

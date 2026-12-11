@@ -42,6 +42,7 @@ export function discoverAccounts(registry: Pick<Registry, "accounts" | "integrat
   // Among copies, prefer a verified login; preserve the managed name for equally healthy copies.
   accounts.sort((a, b) => Number(b.authStatus === "ready") - Number(a.authStatus === "ready"));
   for (const account of accounts) {
+    if (account.kind === "apiKey") continue;
     // `loginToken` marks a sign-in still in progress. An `error` status is a failed check, so the last limits stay worth showing.
     if (account.authStatus === "needs_auth" || account.loginToken || !account.identityKey) continue;
     if (!integrated(account.provider) && (account.source === "system" || account.identityKey === systemIdentity(account.provider))) continue;

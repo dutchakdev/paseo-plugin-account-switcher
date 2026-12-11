@@ -2,12 +2,12 @@ import { readFile, mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
-import { AccountSchema, BindingSchema, ProviderSchema, type Provider, type AccountState } from "../shared/contracts";
+import { AccountSchema, BindingSchema, ProviderSchema, type AccountKind, type Provider, type AccountState } from "../shared/contracts";
 import { atomicWrite, isMissing } from "./files";
 
-export const StoredAccountSchema = AccountSchema.extend({ home: z.string(), identityKey: z.string().nullable(), generation: z.number().int(), loginToken:z.string().nullable().default(null) });
+export const StoredAccountSchema = AccountSchema.extend({ home: z.string(), identityKey: z.string().nullable(), generation: z.number().int(), loginToken:z.string().nullable().default(null), models: z.array(z.string()).nullable().default(null) });
 export type StoredAccount = z.infer<typeof StoredAccountSchema>;
-const StoredBindingSchema = BindingSchema.extend({ launchAccountId: z.string().nullable(), launchToken: z.string().nullable(), registrationObserved:z.boolean().default(false), boundAt:z.string().optional() });
+export const StoredBindingSchema = BindingSchema.extend({ launchAccountId: z.string().nullable(), launchToken: z.string().nullable(), registrationObserved:z.boolean().default(false), boundAt:z.string().optional(), returnTo: z.string().nullable().default(null) });
 export type StoredBinding = z.infer<typeof StoredBindingSchema>;
 const CommandsSchema = z.object({ claude: z.array(z.string()).nullable(), codex: z.array(z.string()).nullable() });
 export const RegistrySchema = z.object({
@@ -17,6 +17,8 @@ export const RegistrySchema = z.object({
  fallback: z.object({claude:z.boolean(),codex:z.boolean()}).default({claude:true,codex:true}),
  // Whether a chat whose turn ran out of its account's limit switches by itself instead of offering a switch; off unless chosen.
  autoFailover: z.object({claude:z.boolean(),codex:z.boolean()}).default({claude:false,codex:false}),
+ // Whether new agents and chats may move to an API key when every subscription is used up; off unless chosen.
+ keyFallback: z.object({claude:z.boolean(),codex:z.boolean()}).default({claude:false,codex:false}),
  sourceHomes: z.object({claude:z.string(),codex:z.string()}),
  sourceEnvironment: z.object({claude:z.object({CLAUDE_CONFIG_DIR:z.string().optional(),CLAUDE_SECURESTORAGE_CONFIG_DIR:z.string().optional()}),codex:z.object({CODEX_HOME:z.string().optional()})}).default({claude:{},codex:{}}),
  commands: CommandsSchema, originalCommands: CommandsSchema,
@@ -71,24 +73,25 @@ export class AccountStore {
  async snapshot():Promise<AccountState> {
    const state=await this.read();
    const status=(provider:Provider)=>({available:state.available[provider],integrated:state.integration.enabled&&state.integration.providers.includes(provider)});
-   return { accounts:state.accounts.map(a=>AccountSchema.parse(a)),bindings:state.bindings.map(b=>BindingSchema.parse(b)),defaults:state.defaults,fallback:state.fallback,autoFailover:state.autoFailover,integration:{enabled:state.integration.enabled,error:state.integration.error},providers:{claude:status("claude"),codex:status("codex")} };
+   return { accounts:state.accounts.map(a=>AccountSchema.parse(a)),bindings:state.bindings.map(b=>BindingSchema.parse(b)),defaults:state.defaults,fallback:state.fallback,autoFailover:state.autoFailover,keyFallback:state.keyFallback,integration:{enabled:state.integration.enabled,error:state.integration.error},providers:{claude:status("claude"),codex:status("codex")} };
  }
- async add(provider:Provider,label:string):Promise<StoredAccount> {
-   return this.change(state=>{const account:StoredAccount={id:randomUUID(),provider,label:label.trim(),source:"managed",home:"",email:null,plan:null,authStatus:"needs_auth",createdAt:new Date().toISOString(),identityKey:null,generation:0,loginToken:null};account.home=join(this.root,"accounts",account.id,provider);state.accounts.push(account);return account;});
+ async add(provider:Provider,label:string,kind:AccountKind="subscription"):Promise<StoredAccount> {
+   return this.change(state=>{const account:StoredAccount={id:randomUUID(),provider,label:label.trim(),kind,source:"managed",home:"",email:null,plan:null,authStatus:"needs_auth",createdAt:new Date().toISOString(),identityKey:null,generation:0,loginToken:null,models:null};account.home=join(this.root,"accounts",account.id,provider);state.accounts.push(account);return account;});
  }
  async remove(id:string,beforeRemove?:(account:StoredAccount,registry:Registry)=>Promise<void>):Promise<void> {
    await this.change(async state=>{const account=accountFrom(state,id);if(account.source==="system")throw new Error("The current CLI account cannot be removed.");if(state.bindings.some(b=>[b.currentAccountId,b.pendingAccountId,b.launchAccountId].includes(id))||Object.values(state.defaults).includes(id))throw new Error("The account is used by an agent or selected as the default.");await beforeRemove?.(account,state);state.accounts=state.accounts.filter(a=>a.id!==id);});
  }
- async prepare(agentId:string,provider:Provider,accountId:string|null):Promise<StoredBinding> {
+ async prepare(agentId:string,provider:Provider,accountId:string|null,guard?:(binding:StoredBinding|undefined)=>void):Promise<StoredBinding> {
    return this.change(state=>{
      if(accountId&&accountFrom(state,accountId).provider!==provider)throw new Error("The account belongs to another provider.");
      let binding=state.bindings.find(b=>b.agentId===agentId);
+     guard?.(binding);
      if(binding?.status==="switching")throw new Error("An account switch is already in progress.");
      // Paseo 0.19 can retain the same agent ID while changing the provider. The new
      // launch uses the system CLI if the only binding belongs to the previous provider.
      if(!binding||binding.provider!==provider){
        if(binding)state.bindings=state.bindings.filter(item=>item!==binding);
-       binding={agentId,provider,currentAccountId:`system-${provider}`,pendingAccountId:null,status:"ready",error:null,launchAccountId:`system-${provider}`,launchToken:null,registrationObserved:true};
+       binding={agentId,provider,currentAccountId:`system-${provider}`,pendingAccountId:null,status:"ready",error:null,launchAccountId:`system-${provider}`,launchToken:null,registrationObserved:true,returnTo:null};
        state.bindings.push(binding);
      }
      binding.pendingAccountId=accountId===binding.currentAccountId?null:accountId;binding.error=null;binding.status="ready";binding.launchToken=null;binding.registrationObserved=true;return binding;

@@ -5,7 +5,7 @@ import { Pressable, Text, View } from "react-native";
 import { applySwitch, cliName, missingCli, prepareSwitch, refreshUsage, setIntegration } from "../shared/contracts";
 import { body, Button, heading, InlineAction, muted, Notice, QuotaSummary, row, StatusDot, tabular } from "./components";
 import { useAccountsData, useAction, useNow } from "./data";
-import { currentAccount, currentAccountName, errorMessage, agentModel, idleForSwitch, providerName, supportedProvider, switchRisk, usageSummary } from "./format";
+import { currentAccount, currentAccountName, errorMessage, agentModel, idleForSwitch, isKey, PAID_TAG, providerName, supportedProvider, switcherCandidates, switcherDetail, switchRisk } from "./format";
 import { accountAvailable } from "./login";
 
 type SwitcherCallbacks = { onChanged(): void; openAccounts(): void; runtimeError?: string | null };
@@ -47,7 +47,7 @@ export function AgentSwitcher({ theme, host, agentId, onChanged, openAccounts, c
   const idle = !live.error && idleForSwitch(live.data) && selected?.attentionReason !== "permission";
   const switching = binding?.status === "switching";
   const disabled = action.isPending || switching || !enabled;
-  const candidates = state?.accounts.filter((account) => account.provider === provider) ?? [];
+  const candidates = state && provider ? switcherCandidates(state, provider) : [];
   const agentState = live.isPending ? { text: "checking agent status", tone: "muted" as const }
     : idle ? { text: live.data?.status === "error" ? "agent stopped · ready to switch" : "agent idle", tone: "success" as const } : { text: "agent busy · apply after the response", tone: "warning" as const };
   const leave = () => { close(); openAccounts(); };
@@ -74,6 +74,8 @@ export function AgentSwitcher({ theme, host, agentId, onChanged, openAccounts, c
     </View> : null}
     {unconfirmed
       ? <Notice theme={theme} tone="warning">Account not confirmed. Choose an account below and apply it when the agent is idle.</Notice>
+      : current && isKey(current)
+        ? <Text style={muted(theme)}>{PAID_TAG}</Text>
       : provider ? <QuotaSummary theme={theme} snapshot={snapshot} now={now} compact
         onRefresh={current ? () => action.run(() => refresh({ accountId: current.id })) : undefined} refreshing={action.isPending} /> : null}
     {candidates.length ? <View style={{ gap: 6 }}>
@@ -83,11 +85,7 @@ export function AgentSwitcher({ theme, host, agentId, onChanged, openAccounts, c
         const prepared = pending?.id === account.id;
         const available = accountAvailable(account);
         const blocked = disabled || actual || !available;
-        const detail = account.login ? "sign-in in progress · finish in Accounts"
-          : account.authStatus === "error" ? "cannot access sign-in · check credentials in Accounts"
-          : account.authStatus === "unknown" ? "sign-in not confirmed · check in Accounts"
-          : !available ? "sign-in required · check in Accounts"
-          : usageSummary(usage.data?.accounts.find((item) => item.accountId === account.id), now);
+        const detail = switcherDetail(account, usage.data?.accounts.find((item) => item.accountId === account.id), available, now);
         return <Pressable key={account.id} accessibilityRole="button" accessibilityLabel={`Prepare account ${account.label}`}
           accessibilityState={{ disabled: blocked, selected: prepared }} disabled={blocked}
           onPress={() => action.run(() => prepare({ agentId, accountId: account.id }))}
