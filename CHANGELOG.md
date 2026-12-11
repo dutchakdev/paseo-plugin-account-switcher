@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A turn that ended on the provider CLI's own limit message ("You've hit your 5-hour limit") is now offered a failover even when the cached usage reading has not caught up with the limit yet.
+
 ## 0.12.0 - 2026-12-09
 
 ### Added
