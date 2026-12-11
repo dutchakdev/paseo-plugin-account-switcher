@@ -42,6 +42,13 @@ export default function contribute(server:PluginServerContext){
  const note=async(agentId:string,make:()=>Promise<AccountNote|null>)=>{try{return await make();}catch(error){console.error(`Could not prepare the account note for agent ${agentId}: ${error instanceof Error?error.message:String(error)}`);return null;}};
  const labelOf=(state:Awaited<ReturnType<typeof controller.store.read>>,id:string|null|undefined)=>id?state.accounts.find(a=>a.id===id)?.label??null:null;
  const paidOf=(state:Awaited<ReturnType<typeof controller.store.read>>,id:string|null|undefined):{toPaid?:true}=>id&&state.accounts.find(a=>a.id===id)?.kind==="apiKey"?{toPaid:true}:{};
+ // One plain line when the switch moved the chat to a fresh transcript.
+ const noteRotation=async(paseo:PaseoApi,agentId:string)=>{
+  const rotation=controller.takeRotation(agentId);if(!rotation)return;
+  const state=await controller.store.read().catch(()=>null);
+  const to=state?labelOf(state,rotation.toAccountId):null;
+  void appendAccountNote(paseo,agentId,{kind:"switched",from:state?labelOf(state,rotation.fromAccountId):null,to:to??"the new account",reason:null,transcriptMb:Math.round(rotation.fromBytes/1048576),...(state?paidOf(state,rotation.toAccountId):{})});
+ };
  // A new agent's note waits for `agent.created`: its timeline does not exist yet during session_open.
  // An agent whose creation fails never gets that event, so entries expire.
  const startNotes=new Map<string,{note:AccountNote;at:number}>();
@@ -65,7 +72,9 @@ export default function contribute(server:PluginServerContext){
   await controller.ensureRuntime(paseo);
   // The registry as the agent left it: the note names the account from its binding.
   const before=await controller.store.read().catch(()=>null);
+  controller.takeRotation(agentId);
   const binding=await controller.switcher(paseo).apply(agentId,accountId);
+  await noteRotation(paseo,agentId);
   if(binding.currentAccountId){
    const to=binding.currentAccountId;
    void controller.usage.refresh(to).catch(()=>{});
@@ -105,7 +114,9 @@ export default function contribute(server:PluginServerContext){
      }
     }
     // One step: a refusal before the switch starts leaves no selection the user never made.
+    controller.takeRotation(agentId);
     await controller.switcher(paseo).switchTo(agentId,toId);
+    await noteRotation(paseo,agentId);
    }catch(error){
     const refused=error instanceof SwitchRefusal;
     if(!refused)console.error(`Could not switch agent ${agentId} to account ${toId}: ${reason(error)}`);

@@ -12,6 +12,8 @@ export const AccountNoteSchema = z.object({
   reason: z.enum(["exhausted", "model", "sign-in", "unverified", "requested", "key"]).nullable(),
   // The target is an API key account, billed per token. Absent on notes written before this field existed.
   toPaid: z.boolean().optional(),
+  // The switch rotated the transcript; the old file's size in MB.
+  transcriptMb: z.number().optional(),
 });
 export type AccountNote = z.infer<typeof AccountNoteSchema>;
 
@@ -28,6 +30,7 @@ export const PAID_SUFFIX = " (API key, paid per token)";
 
 export function noteText(note: AccountNote): string {
   const to = note.toPaid ? `${note.to}${PAID_SUFFIX}` : note.to;
+  if (note.transcriptMb !== undefined) return `Continued on ${to} in a fresh transcript (previous one was ${note.transcriptMb} MB; full history kept)`;
   if (note.kind === "switched") return note.from ? `Account switched from ${note.from} to ${to}.` : `Account switched to ${to}.`;
   if (note.kind === "returned") return `Back on ${note.to}: its limit reset.`;
   if (note.reason === "key") return `Starting on the API key ${note.to}: ${why.key("")}.`;
