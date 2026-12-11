@@ -2,6 +2,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import * as rpc from "./shared/contracts";
 import { AccountController } from "./server/controller";
 import { AutoFailoverGuard, extraUsageLeft, failoverDecision, mayBeUsedUp } from "./server/failover";
+import { parseLimitMessage, withLimitEvidence } from "./server/limit-message";
 import { KeyReturn } from "./server/key-return";
 import type { PaseoApi } from "./server/paseo-api";
 import { registerPaseoUsage } from "./server/paseo-usage";
@@ -226,10 +227,16 @@ export default function contribute(server:PluginServerContext){
    const fromId=await controller.accountOf(paseo,agent.id,provider,state),from=labelOf(state,fromId);
    if(!fromId||!from)return;
    // The cache costs no provider request, so an ordinary completed turn ends here.
-   if(completed&&!mayBeUsedUp((await controller.usage.list()).find(item=>item.accountId===fromId),Date.now()))return;
+   // The provider's own limit message in the turn is evidence too (server/limit-message.ts). `wholeTurns` is read by newer
+   // Paseo versions; the 0.11 typings and daemons leave it out and return the last item.
+   const lastTurn={direction:"tail" as const,limit:1,wholeTurns:true};
+   // A timeline that cannot be read is no evidence, and the decision goes on without it.
+   const hit=completed?parseLimitMessage(await Promise.resolve().then(()=>paseo.agents.ref(agent.id).timeline.refetch(lastTurn)).then(r=>JSON.stringify(r),()=>""),Date.now()):null;
+   if(completed&&!hit&&!mayBeUsedUp((await controller.usage.list()).find(item=>item.accountId===fromId),Date.now()))return;
    // A full window read earlier still counts until its reset, so the account is read again before deciding.
-   const [usage,snapshot]=await Promise.all([controller.usage.refresh(fromId),paseo.agents.ref(agent.id).refresh().catch(()=>null)]);
-   if(completed&&extraUsageLeft(usage.find(item=>item.accountId===fromId)))return;
+   const [read,snapshot]=await Promise.all([controller.usage.refresh(fromId),paseo.agents.ref(agent.id).refresh().catch(()=>null)]);
+   const usage=hit?withLimitEvidence(read,fromId,hit,Date.now()):read;
+   if(completed&&!hit&&extraUsageLeft(usage.find(item=>item.accountId===fromId)))return;
    // A switch may have started or finished during those reads; from here to the row nothing awaits.
    const latest=await controller.store.read();
    if(settled(latest)||boundAccount(latest,agent.id,provider)!==fromId)return;

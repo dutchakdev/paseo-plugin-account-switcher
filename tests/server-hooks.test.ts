@@ -67,10 +67,10 @@ function startAll() {
   const cleanup = contribute({ handle: (contract: { name: string }, handler: any) => { handlers.set(contract.name, handler); }, before: (name: string, handler: Before) => { before.set(name, handler); return () => {}; }, on: (name: string, handler: any) => { on.set(name, handler); return () => {}; } } as any);
   return { before, on, handlers, cleanup };
 }
-function paseoRecorder(agent: Record<string, unknown> = { model: null }) {
+function paseoRecorder(agent: Record<string, unknown> = { model: null }, lastTurn?: unknown) {
   const appended: { agentId: string; item: any }[] = [], sent: { agentId: string; text: string }[] = [];
   return { appended, sent, paseo: { agents: { ref: (agentId: string) => ({
-    timeline: { append: async (item: unknown) => { appended.push({ agentId, item }); return {}; } },
+    timeline: { append: async (item: unknown) => { appended.push({ agentId, item }); return {}; }, ...(lastTurn === undefined ? {} : { refetch: async () => lastTurn }) },
     refresh: async () => ({ agent: { id: agentId, provider: "codex", ...agent } }),
     send: async (text: string) => { sent.push({ agentId, text }); },
   }) } } };
@@ -412,6 +412,25 @@ describe("a turn that fails on a used-up account", () => {
     expect(rows(appended).map(item => item.data)).toEqual([{ rowId, state: "offered", from: "Claude Work", fromId: "claude-work", to: "Claude Second", toId: "claude-second", resetsAt, error: null }]);
     expect(controller.apply).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
+  });
+  it("offers the switch on a completed Claude turn that ended on the CLI's limit message, though the cached reading shows room", async () => {
+    onClaude();
+    cached(reading("claude-work", 40, "claude"), reading("claude-second", 10, "claude"));
+    readings(reading("claude-work", 88, "claude"), reading("claude-second", 10, "claude"));
+    const { on } = startAll(), { appended, paseo } = paseoRecorder({ model: null }, { entries: [{ text: "You've hit your 5-hour limit · resets 10:40pm (UTC)" }] });
+    await on.get("agent.turn_ended")!(claudeCompleted(), { paseo });
+    expect(controller.refresh).toHaveBeenCalledWith("claude-work");
+    expect(rows(appended).map(item => item.data)).toMatchObject([{ state: "offered", fromId: "claude-work", toId: "claude-second" }]);
+  });
+  it("does not count a turn without a limit message, or one whose timeline cannot be read, as evidence", async () => {
+    onClaude();
+    cached(reading("claude-work", 40, "claude"), reading("claude-second", 10, "claude"));
+    readings(reading("claude-work", 88, "claude"), reading("claude-second", 10, "claude"));
+    const { on } = startAll(), { appended, paseo } = paseoRecorder({ model: null }, { entries: [{ text: "All done." }] });
+    await on.get("agent.turn_ended")!(claudeCompleted(), { paseo });
+    await on.get("agent.turn_ended")!(claudeCompleted(), { paseo: paseoRecorder().paseo });
+    expect(controller.refresh).not.toHaveBeenCalled();
+    expect(appended).toEqual([]);
   });
   it("leaves an ordinary completed Claude turn alone without a provider request", async () => {
     onClaude();
