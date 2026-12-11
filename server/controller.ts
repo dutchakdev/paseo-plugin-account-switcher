@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
-import { lstat, readFile, realpath, rm } from "node:fs/promises";
+import { lstat, readFile, realpath, rm, stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { PaseoApi } from "./paseo-api";
 import { AccountSchema, missingCli, type Account, type LoginSession, type Provider, type UsageSnapshot } from "../shared/contracts";
@@ -17,6 +17,7 @@ import { createUsageService, readCredentialVersion, usageChecksEnabled, type Acc
 import { renewExpiredClaudeToken } from "./usage/claude";
 import { LoginRefusal, LoginSessions, type LoginDependencies } from "./login";
 import { receiptProcessRuns } from "./process-identity";
+import { ROTATE_THRESHOLD_BYTES, claudeTranscriptPath, needsRotation, readRedirect, recordRotation, rotateTranscript, type RotationRecord } from "./rotation";
 
 const execFileAsync=promisify(execFile);
 // Paseo sets these for its own Node processes, this plugin's included, and removes them before it starts an outside
@@ -565,6 +566,9 @@ export class AccountController {
   },reload:async(id)=>{
    await requireIntegration();
    const agent=paseo.agents.ref(id) as {reload?:()=>Promise<unknown>;commands?:()=>Promise<unknown>};
+   // A transcript past the rotation threshold is rotated and the idle CLI restarted through the launcher, which
+   // resumes the rotated session. Paseo's reload, which replays the whole old transcript, is skipped. Under the threshold nothing changes.
+   if(await this.rotateAndRestart(paseo,id))return;
    // From Paseo 0.14 the SDK sends the request the CLI would, with no process to start and no daemon address to find.
    if(agent.reload){
     try{await agent.reload();}
@@ -595,6 +599,72 @@ export class AccountController {
    if(agent.commands)await agent.commands().catch(()=>{/* The receipt check reports a failed start. */});
   }});
   this.switches.set(paseo,service);return service;
+ }
+ // Transcript rotation on an account switch. See server/rotation.ts.
+ private readonly rotated=new Map<string,RotationRecord>();
+ /** The rotation the last switch of this agent made, once: the chat gets one line about it. */
+ takeRotation(agentId:string):RotationRecord|undefined{const record=this.rotated.get(agentId);this.rotated.delete(agentId);return record;}
+ /** True when the switch was carried out here: the transcript was (or already is) rotated and a CLI was started on it.
+  * False leaves the switch to Paseo's native reload, as before. */
+ async rotateAndRestart(paseo:PaseoApi,agentId:string):Promise<boolean>{
+  const snapshot=await paseo.agents.ref(agentId).refresh().catch(()=>null);
+  const agent=snapshot?.agent as {provider?:string;cwd?:string;persistence?:{sessionId?:string|null}|null;runtimeInfo?:{sessionId?:string|null}}|undefined;
+  const sessionId=agent?.persistence?.sessionId??agent?.runtimeInfo?.sessionId??null;
+  if(!agent||agent.provider!=="claude"||!agent.cwd||!sessionId)return false;
+  const state=await this.store.read(),home=state.sourceHomes.claude;
+  const existing=await readRedirect(this.store.root,agentId);
+  // A redirect from this same session stands until Paseo takes up the new session id on the next turn: no second rotation.
+  const reuse=existing?.fromSessionId===sessionId&&await stat(claudeTranscriptPath(home,agent.cwd,existing.toSessionId)).then(()=>true,()=>false);
+  if(!reuse){
+   const transcript=claudeTranscriptPath(home,agent.cwd,sessionId);
+   if(!await needsRotation(transcript))return false;
+   const started=Date.now();
+   const result=await rotateTranscript(transcript,randomUUID());
+   if(!result){console.error(`The transcript of agent ${agentId} is over the rotation threshold but has no compaction boundary; reloading it as before.`);return false;}
+   const binding=state.bindings.find(b=>b.agentId===agentId&&b.provider==="claude");
+   const record:RotationRecord={at:new Date().toISOString(),agentId,cwd:agent.cwd,fromSessionId:result.fromSessionId,toSessionId:result.toSessionId,fromBytes:result.fromBytes,toBytes:result.toBytes,keptLines:result.keptLines,totalLines:result.totalLines,
+    reason:`account swap; transcript ${Math.round(result.fromBytes/1048576)} MB is over the ${Math.round(ROTATE_THRESHOLD_BYTES/1048576)} MB threshold`,fromAccountId:binding?.currentAccountId??null,toAccountId:binding?.launchAccountId??binding?.pendingAccountId??""};
+   await recordRotation(this.store.root,record);
+   console.log(`Rotated the transcript of agent ${agentId}: ${result.fromSessionId} (${result.fromBytes} bytes) to ${result.toSessionId} (${result.toBytes} bytes, ${result.keptLines} lines) in ${Date.now()-started} ms.`);
+   this.rotated.set(agentId,record);
+  }
+  return this.restartCli(paseo,agentId);
+ }
+ /** Stops the agent's idle CLI with SIGINT, which Claude answers with a clean exit, so Paseo detaches it as "exited
+  * cleanly while idle", then has Paseo start a new one by listing commands. The launcher then reads the binding and the
+  * redirect. False, with nothing stopped, when the running CLI cannot be identified as this agent's. */
+ private async restartCli(paseo:PaseoApi,agentId:string):Promise<boolean>{
+  const receiptPath=join(this.store.root,"receipts",encodeURIComponent(agentId)+".json");
+  const readReceipt=async()=>{try{return JSON.parse(await readFile(receiptPath,"utf8")) as {pid?:unknown;at?:unknown};}catch{return{} as {pid?:unknown;at?:unknown};}};
+  const before=await readReceipt();
+  const pid=typeof before.pid==="number"&&Number.isInteger(before.pid)&&before.pid>0?before.pid:null;
+  const alive=(p:number)=>{try{process.kill(p,0);return true;}catch(error){return (error as NodeJS.ErrnoException).code==="EPERM";}};
+  const wait=async(p:number,ms:number)=>{const end=Date.now()+ms;while(alive(p)&&Date.now()<end)await new Promise(done=>setTimeout(done,100));return !alive(p);};
+  if(pid&&await receiptProcessRuns(pid,before.at)){
+   let launcher:number|null=null;
+   try{
+    const environ=(await readFile(`/proc/${pid}/environ`,"utf8")).split("\0");
+    if(!environ.includes(`PASEO_AGENT_ID=${agentId}`))return false;
+    const ppid=Number((await readFile(`/proc/${pid}/stat`,"utf8")).replace(/^.*\)\s+\S+\s+/,"").split(" ")[0]);
+    launcher=Number.isInteger(ppid)&&ppid>1?ppid:null;
+   }catch{return false;}
+   // Newer Paseo SDKs list the agent's background work; an older one has no such call and the CLI is stopped as it is.
+   const work=await (paseo.agents.ref(agentId) as {backgroundWork?:{list:()=>Promise<unknown[]>}}).backgroundWork?.list().catch(()=>null);
+   if(work&&work.length)throw new SwitchRefusal("The agent has background work running. Switch once it has finished.");
+   process.kill(pid,"SIGINT");
+   if(!await wait(pid,20_000))throw new SwitchRefusal("The agent's CLI did not stop for the switch. Check the agent status and try again.");
+   if(launcher)await wait(launcher,5_000);
+   await new Promise(done=>setTimeout(done,500));
+  }
+  // The new CLI starts lazily; listing commands starts it. A list that met the old, dead process is tried again.
+  const agent=paseo.agents.ref(agentId) as {commands?:()=>Promise<unknown>};
+  for(let attempt=0;attempt<3;attempt++){
+   await agent.commands?.().catch(()=>{});
+   const after=await readReceipt();
+   if(after.pid!==before.pid||after.at!==before.at)return true;
+   await new Promise(done=>setTimeout(done,1000));
+  }
+  return true;
  }
  onReading(listener:(snapshot:UsageSnapshot)=>void):()=>void {
   this.readingListeners.add(listener);

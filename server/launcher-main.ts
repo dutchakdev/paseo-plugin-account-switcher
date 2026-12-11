@@ -5,6 +5,7 @@ import { readRegistry } from "./store";
 import { assertManagedCommand, buildAccountEnv, prepareProfile } from "./profiles";
 import { readKeyFile } from "./api-keys";
 import { atomicWrite } from "./files";
+import { redirectedArgs, systemAccountEnv } from "./rotation";
 
 class LauncherError extends Error {}
 let loginCompletion: { path: string; loginToken: string } | undefined;
@@ -59,6 +60,8 @@ async function main(): Promise<void> {
       env.ANTHROPIC_API_KEY = key;
     }
   }
+  if (!login && provider === "claude" && agentId) args = await redirectedArgs(root, agentId, registry.sourceHomes.claude, process.cwd(), args);
+  if (!login && account?.source === "system") env = systemAccountEnv(provider, root, env, registry.sourceEnvironment[provider]);
   if (login) args = provider === "claude" ? ["auth", "login", "--claudeai"] : args[2] === "--browser" ? ["login"] : ["login", "--device-auth"];
   const child = spawn(command[0], [...command.slice(1), ...args], { env, stdio: "inherit" });
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;

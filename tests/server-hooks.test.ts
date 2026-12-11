@@ -48,7 +48,7 @@ const controller = vi.hoisted(() => {
   });
   return {
     bindNewAgent, apply, prepare, switchTo, read, change, snapshot, onReading, emitReading, readingListeners, refresh, readings, list, cached, checksEnabled, receipts, accountOf, registry,
-    instance: { ready: Promise.resolve(), ensureRuntime: vi.fn(async () => {}), snapshot, onReading, switcher: () => ({ bindNewAgent, apply, prepare, switchTo }), close: vi.fn(async () => {}),
+    instance: { ready: Promise.resolve(), ensureRuntime: vi.fn(async () => {}), snapshot, onReading, takeRotation: vi.fn(() => undefined as unknown), switcher: () => ({ bindNewAgent, apply, prepare, switchTo }), close: vi.fn(async () => {}),
       observeAgentRegistration: vi.fn(), store: { read, change }, usage: { refresh, list, checksEnabled }, accountOf },
   };
 });
@@ -271,6 +271,16 @@ describe("account notes in the timeline", () => {
     await handlers.get("switch.apply")!({ agentId: "agent-1" }, { paseo });
     await vi.waitFor(() => expect(appended).toHaveLength(1));
     expect(appended[0].item.data).toEqual({ kind: "switched", from: "Work", to: "Second", reason: null });
+  });
+  it("says so when the switch moved the chat to a rotated transcript", async () => {
+    const { handlers } = startAll(), { appended, paseo } = paseoRecorder();
+    // The first call clears a rotation left by an earlier switch; the second takes the one this switch made.
+    controller.instance.takeRotation.mockReturnValueOnce(undefined).mockReturnValueOnce({ fromBytes: 635 * 1048576, fromAccountId: "work", toAccountId: "second" });
+    await handlers.get("switch.apply")!({ agentId: "agent-1" }, { paseo });
+    // The rotation's line comes first, then the switch's own.
+    await vi.waitFor(() => expect(appended).toHaveLength(2));
+    expect(appended[0].item.data).toMatchObject({ kind: "switched", to: "Second", transcriptMb: 635 });
+    expect(appended[1].item.data).toEqual({ kind: "switched", from: "Work", to: "Second", reason: null });
   });
 });
 

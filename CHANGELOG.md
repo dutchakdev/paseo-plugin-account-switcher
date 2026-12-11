@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Switching accounts on a chat with a very large Claude transcript (over 100 MB) no longer times out. Paseo's reload replays the whole transcript, which can take longer than its 60 s request. The plugin now writes the live part of the transcript (from the last compaction on) to a new session, leaves the old transcript untouched, and restarts the idle CLI on the new session. The chat gets a note saying so. Smaller transcripts switch as before.
+
 ## 0.12.0 - 2026-12-09
 
 ### Added
