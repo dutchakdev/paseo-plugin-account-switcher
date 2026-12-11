@@ -112,3 +112,33 @@ it("adds an API key account as a managed account of kind apiKey", async () => {
  expect(snapAccount).not.toHaveProperty("home");
  expect(snapAccount).not.toHaveProperty("identityKey");
 });
+
+it("preserves recovery evidence across sign-out and refuses to re-enroll a bound account", async () => {
+ const root = await mkdtemp(join(tmpdir(), "account-recovery-")); roots.push(root);
+ const store = new AccountStore(root);
+ await store.initialize({claude:join(root,"claude"),codex:join(root,"codex")});
+ const account = await store.add("codex", "Team");
+ const ready = { identityKey:"workspace", recoveryPrincipal:"member-a", email:null, plan:null, authStatus:"ready" as const };
+ await store.updateIdentity(account.id, ready);
+ await store.prepare("agent", "codex", account.id);
+ const lost = await store.updateIdentity(account.id, { identityKey:null, email:null, plan:null, authStatus:"needs_auth" });
+ expect(lost.recoveryPrincipal).toBe("member-a");
+ const other = await store.updateIdentity(account.id, { ...ready, recoveryPrincipal:"member-b" });
+ expect(other.recoveryPrincipal).toBeNull();
+ expect((await store.updateIdentity(account.id, ready)).recoveryPrincipal).toBeNull();
+ expect((await store.snapshot()).accounts.find(a=>a.id===account.id)).not.toHaveProperty("recoveryPrincipal");
+});
+
+it("never enrolls a key or a legacy subscription reserved for automatic return", async () => {
+ const root = await mkdtemp(join(tmpdir(), "account-return-")); roots.push(root);
+ const store = new AccountStore(root);
+ await store.initialize({claude:join(root,"claude"),codex:join(root,"codex")});
+ const sub = await store.add("codex", "Team"), key = await store.add("codex", "Reserve", "apiKey");
+ const ready = { identityKey:"workspace", recoveryPrincipal:"member-a", email:null, plan:null, authStatus:"ready" as const };
+ expect((await store.updateIdentity(key.id, ready)).recoveryPrincipal).toBeUndefined();
+ await store.prepare("agent", "codex", key.id);
+ await store.change(state => {
+   Object.assign(state.bindings[0], {currentAccountId:key.id, launchAccountId:null, pendingAccountId:null, returnTo:sub.id});
+ });
+ expect((await store.updateIdentity(sub.id, ready)).recoveryPrincipal).toBeUndefined();
+});

@@ -48,7 +48,7 @@ export async function removeAccountCredentials(account: StoredAccount, registry:
   try { await remove(args); } catch { throw new Error("Could not remove credentials for this Claude profile from Keychain. Check access and try again."); }
 }
 
-type Identity = Pick<StoredAccount, "identityKey" | "email" | "plan" | "authStatus">;
+type Identity = Pick<StoredAccount, "identityKey" | "email" | "plan" | "authStatus" | "recoveryPrincipal">;
 const empty = (authStatus: Identity["authStatus"]): Identity => ({ identityKey: null, email: null, plan: null, authStatus });
 const string = (value: unknown): string | null => typeof value === "string" && value.length > 0 && value.length < 1024 ? value : null;
 const identity = (provider: Provider, fields: Array<string | null>): string | null => fields.some(Boolean)
@@ -99,7 +99,7 @@ export async function probeAccount(account: StoredAccount, registry: Registry): 
       if (value.loggedIn !== true) return negativeSignIn(account, registry, env);
       if (value.authMethod !== "claude.ai" && value.authMethod !== "oauth_token") return empty("unknown");
       const email = string(value.email), orgId = string(value.orgId);
-      return { identityKey: identity("claude", [email, orgId]), email, plan: string(value.subscriptionType), authStatus: "ready" };
+      return { identityKey: identity("claude", [email, orgId]), recoveryPrincipal: email && orgId ? identity("claude", [email, orgId]) : null, email, plan: string(value.subscriptionType), authStatus: "ready" };
     }
     // `login status` intentionally has no JSON mode. Metadata comes only from this profile.
     if (!/logged in using chatgpt/i.test(`${result.stdout}\n${result.stderr}`)) return empty("unknown");
@@ -111,7 +111,16 @@ export async function probeAccount(account: StoredAccount, registry: Registry): 
     const details = (claims["https://api.openai.com/auth"] ?? access["https://api.openai.com/auth"] ?? {}) as Record<string, unknown>;
     const email = string(claims.email), accountId = string(auth.tokens.account_id) ?? string(details.chatgpt_account_id);
     if (!accountId) return empty("unknown");
-    return { identityKey: accountId, email, plan: string(details.chatgpt_plan_type), authStatus: "ready" };
+    // Only the access token authorizes requests. An ID token for another
+    // workspace member must never establish that person's recovery identity.
+    const accessIdentity = access["https://api.openai.com/auth"] as Record<string, unknown> | undefined;
+    const userId = string(accessIdentity?.chatgpt_user_id);
+    const idIdentity = claims["https://api.openai.com/auth"] as Record<string, unknown> | undefined;
+    const consistent = (!idIdentity?.chatgpt_user_id || idIdentity.chatgpt_user_id === userId)
+      && (!idIdentity?.chatgpt_account_id || idIdentity.chatgpt_account_id === accountId);
+    const recoveryPrincipal = userId && string(accessIdentity?.chatgpt_account_id) === accountId && consistent
+      ? identity("codex", [accountId, userId]) : null;
+    return { identityKey: accountId, recoveryPrincipal, email, plan: string(details.chatgpt_plan_type), authStatus: "ready" };
   } catch { return empty("error"); }
 }
 
