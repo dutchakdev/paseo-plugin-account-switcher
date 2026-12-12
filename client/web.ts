@@ -26,7 +26,9 @@ function matchImportPill(control: HTMLElement, button: HTMLElement, line: HTMLEl
   const row = trigger?.firstElementChild;
   const glyph = row?.firstElementChild;
   const label = glyph?.nextElementSibling;
-  const source = button.lastElementChild;
+  // React Native Web marks Text with dir. In New workspace its display: contents
+  // wrapper inherits the browser's button font instead of the visible label's.
+  const source = button.querySelector("[dir]") ?? button.lastElementChild;
   if (!trigger || !(row instanceof HTMLElement) || !(glyph instanceof HTMLElement) ||
       !(label instanceof HTMLElement) || !source) return;
 
@@ -51,7 +53,9 @@ function matchImportPill(control: HTMLElement, button: HTMLElement, line: HTMLEl
   set(label, "overflow-wrap", "anywhere");
   set(label, "text-overflow", "clip");
   set(label, "min-width", "0");
+  set(label, "font-family", text.fontFamily);
   set(label, "font-size", text.fontSize);
+  set(label, "letter-spacing", text.letterSpacing);
   set(label, "font-weight", text.fontWeight);
   set(label, "line-height", text.lineHeight);
   set(trigger, "height", "auto");

@@ -44,7 +44,11 @@ describe("desktop starting account placement", () => {
       };
       lastElementChild: Box | null = null;
       nextElementSibling: Box | null = null;
-      querySelector(selector: string): Box | null { return selector === '[role="button"]' ? trigger : null; }
+      textNode: Box | null = null;
+      querySelector(selector: string): Box | null {
+        if (selector === "[dir]") return this.textNode;
+        return selector === '[role="button"]' ? trigger : null;
+      }
       parentElement: Box | null = null;
       firstElementChild: Box | null = null;
       appendChild(child: Box) { child.parentElement = this; }
@@ -58,11 +62,14 @@ describe("desktop starting account placement", () => {
     trigger.firstElementChild.firstElementChild = glyph;
     glyph.nextElementSibling = label;
     label.css.set("font-size", "14px");
-    button.lastElementChild = new Box();
+    const draftText = new Box(), workspaceText = new Box();
+    button.lastElementChild = draftText;
     button.parentElement = new Box();
     button.parentElement.parentElement = target;
     vi.stubGlobal("getComputedStyle", (node: Box) => ({
-      fontSize: node === button.lastElementChild ? "12px" : "14px", fontWeight: "400", lineHeight: "normal",
+      fontSize: node === draftText ? "12px" : node === workspaceText ? "14px" : "13.3333px",
+      fontWeight: node === workspaceText ? "500" : "400", lineHeight: "normal",
+      fontFamily: node === workspaceText ? "Inter" : "system-ui", letterSpacing: "normal",
       columnGap: "8px", paddingInline: "12px", borderColor: "gray",
     }));
     const row = { matches: () => true, querySelector: () => button };
@@ -93,12 +100,20 @@ describe("desktop starting account placement", () => {
     expect(control.parentElement).toBe(target);
     cleanup?.();
     expect(control.parentElement).toBe(home);
+    // New workspace wraps the text in a display: contents element with the browser's button font.
+    button.lastElementChild = new Box();
+    button.textNode = workspaceText;
     composer.nextElementSibling = row;
     const workspace = placeAccountControl(home, false, "gray", "black");
     expect(control.parentElement).toBe(button.parentElement);
     expect(button.parentElement.css.get("flex-wrap")).toBe("wrap");
     expect(label.css.get("white-space")).toBe("normal");
+    expect(label.css.get("font-size")).toBe("14px");
+    expect(label.css.get("font-weight")).toBe("500");
+    expect(label.css.get("font-family")).toBe("Inter");
     workspace?.();
+    expect(label.css.get("font-weight")).toBe("");
+    expect(label.css.get("font-family")).toBe("");
     expect(control.parentElement).toBe(home);
     expect(button.parentElement.css.get("flex-wrap")).toBe("");
     expect(disconnect).toHaveBeenCalledTimes(3);
