@@ -631,3 +631,10 @@ describe("API key fallback and returnTo bookkeeping",()=>{
   expect(await binding("agent-refused")).toBeUndefined();
  });
 });
+
+it("never resolves a removed picker ID as someone else's account name", async () => {
+  const { store, service } = await fixture();
+  await store.add("codex", "old-id");
+  await expect(service.bindNewAgent("new", "codex", null, { id: "old-id" })).rejects.toThrow(SwitchRefusal);
+  expect((await store.read()).bindings).toEqual([]);
+});

@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { START_ACCOUNT, StartAccount } from "./shared/start-account";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import * as rpc from "./shared/contracts";
 import { AccountController } from "./server/controller";
@@ -17,6 +20,7 @@ import type { AccountNote } from "./shared/timeline";
 const MODEL_ENV="PASEO_ACCOUNT_SWITCHER_MODEL";
 // Set by whoever creates the agent (e.g. `paseo run --env PASEO_ACCOUNT_SWITCHER_ACCOUNT=Work`): the account it starts on.
 const ACCOUNT_ENV="PASEO_ACCOUNT_SWITCHER_ACCOUNT";
+const PICKED_ID="PASEO_ACCOUNT_SWITCHER_PICKED_ID";
 const IMPORT_ACCOUNT_LABEL="account-switcher.account";
 // The prompt that resumes an agent's work on the account it was switched to.
 const CONTINUE="Continue.";
@@ -155,16 +159,34 @@ export default function contribute(server:PluginServerContext){
  server.handle(rpc.refreshUsage,async({accountId},{paseo})=>{await controller.ensureRuntime(paseo);return{accounts:await controller.usage.refresh(accountId),checksOff:!await controller.usage.checksEnabled()};});
  // Paseo's Usage view lists the managed accounts too; a daemon before 0.11 has no usage sources, and the Accounts screen still shows the same limits.
  registerPaseoUsage(server,controller);
- const removeCreate=server.before("agent.create",({request})=>{
-  const model=request.config.model;
-  if((request.config.provider!=="claude"&&request.config.provider!=="codex")||!model)return request;
-  return {...request,env:{...request.env,[MODEL_ENV]:model}};
+ const removeCreate=server.before("agent.create",async({request})=>{
+  const {provider,model}=request.config;
+  // Newer daemons hand agent metadata to this hook. Consume only our one-shot
+  // selection so a later fork cannot inherit it from an existing agent.
+  const input=request as typeof request & {metadata?:Record<string,unknown>};
+  const {[START_ACCOUNT]:choice,...metadata}=input.metadata??{};
+  const managed=provider==="claude"||provider==="codex";
+  if(choice===undefined&&(!managed||!model))return request;
+  const env={...request.env};
+  if(managed&&model)env[MODEL_ENV]=model;
+  if(choice!==undefined){
+   const selected=StartAccount.parse(choice);
+   if(selected.provider===provider){
+    // Changing hosts can keep the same draft. Even the system account IDs repeat across hosts.
+    const host=process.env.PASEO_SERVER_ID?.trim()||(await readFile(join(controller.store.root,"..","server-id"),"utf8")).trim();
+    if(selected.hostId===host){
+     if(env[ACCOUNT_ENV]?.trim()&&env[ACCOUNT_ENV]!==selected.id)throw new SwitchRefusal("Conflicting starting accounts.");
+     env[PICKED_ID]=selected.id;
+    }
+   }
+  }
+  return {...request,env,...(choice!==undefined?{metadata}:{})};
  });
  const removeHook=server.before("agent.session_open",async({request},{paseo})=>{
   latestPaseo=paseo;
   await controller.ready;
   // Neither hint from the creation reaches the CLI, on this or any later session of the agent.
-  const {[MODEL_ENV]:model,[ACCOUNT_ENV]:account,...env}=request.env;
+  const {[MODEL_ENV]:model,[ACCOUNT_ENV]:account,[PICKED_ID]:picked,...env}=request.env;
   const creating=request.purpose==="interactive"&&request.reason==="create";
   const importing=request.purpose==="interactive"&&request.reason==="import";
   // Newer daemons include labels in session-open requests; the pinned 0.11 SDK does not declare them.
@@ -174,7 +196,7 @@ export default function contribute(server:PluginServerContext){
   const requested=(importing?importAccount:account)?.trim()||null;
   const selecting=creating||importAccount!==undefined;
   if(selecting&&requested&&request.provider!=="claude"&&request.provider!=="codex")throw new SwitchRefusal(`Account Switcher manages only Claude Code and Codex accounts, so the ${request.provider} agent cannot start on ${requested}.`);
-  if(selecting&&(request.provider==="claude"||request.provider==="codex")){await controller.ensureRuntime(paseo);const bound=await controller.switcher(paseo).bindNewAgent(request.agentId,request.provider,model||null,requested);
+  if(selecting&&(request.provider==="claude"||request.provider==="codex")){await controller.ensureRuntime(paseo);const bound=await controller.switcher(paseo).bindNewAgent(request.agentId,request.provider,model||null,creating&&picked?{id:picked}:requested);
    if(importing&&requested&&!bound)throw new SwitchRefusal("This imported session already has an account binding. Switch it from the composer.");
    const reason=bound?.reason;
    if(bound&&reason){

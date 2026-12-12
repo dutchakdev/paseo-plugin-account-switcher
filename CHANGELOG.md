@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Choose a starting account for a Claude or Codex chat on New workspace or in the draft composer on supported Paseo clients. The choice leaves your defaults unchanged.
+
 ### Fixed
 
 - The Usage view prefers a verified account when copies of the same login have different sign-in states. Accounts cleans up its screen when the sidebar fails to register.

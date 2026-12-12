@@ -124,6 +124,8 @@ Before signing in again, switch agents away from that profile. To remove a manag
 
 ### Start an agent on a chosen account
 
+In Paseo apps with composer controls, choose **Account** on **New workspace** or in a new chat draft before you send the first message. The picker lists signed-in accounts for the current host and provider. Select **Account** again to return to normal startup settings. The choice applies to that draft only. It leaves the provider default unchanged and respects **Always use the default**.
+
 A tool that creates agents can name the account a new Claude or Codex agent starts on: set `PASEO_ACCOUNT_SWITCHER_ACCOUNT` in the agent's environment to the account's name, as shown in Accounts, or its ID. With the Paseo CLI:
 
 ```sh

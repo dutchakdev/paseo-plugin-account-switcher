@@ -951,3 +951,37 @@ describe("API key failover and return", () => {
     await cleanup();
   });
 });
+
+describe("a draft's starting account", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const selection = { hostId: "here", provider: "codex", id: "second" };
+  const draft = (choice = selection) => ({ config: { provider: "codex", cwd: "/work" },
+    env: { KEEP: "1" }, metadata: { "account-switcher.start": choice, other: 42 } });
+  it("binds by ID on the first launch even before model resolution and consumes the hint", async () => {
+    vi.stubEnv("PASEO_SERVER_ID", "here");
+    const hooks = start();
+    const create = hooks.get("agent.create")!;
+    const open = hooks.get("agent.session_open")!;
+    const first = await create({ request: draft() }, { paseo: {} });
+    expect(first.metadata).toEqual({ other: 42 });
+    const next = await create({ request: { config: draft().config, env: {} } }, { paseo: {} });
+    expect(next.env).toEqual({});
+    const opened = await open({ request: opening(first.env) }, { paseo: {} });
+    expect(controller.bindNewAgent).toHaveBeenLastCalledWith("agent-1", "codex", null, { id: "second" });
+    expect(opened.env).toEqual({ KEEP: "1", CODEX_HOME: "/profiles/work" });
+  });
+  it("does not reuse a choice on another host or provider", async () => {
+    vi.stubEnv("PASEO_SERVER_ID", "here");
+    const create = start().get("agent.create")!;
+    for (const choice of [{ ...selection, hostId: "there" }, { ...selection, provider: "claude" }]) {
+      const result = await create({ request: draft(choice) }, { paseo: {} });
+      expect(result.env).toEqual({ KEEP: "1" });
+      expect(result.metadata).toEqual({ other: 42 });
+    }
+  });
+  it("refuses conflicting explicit choices", async () => {
+    vi.stubEnv("PASEO_SERVER_ID", "here");
+    const request = { ...draft(), env: { PASEO_ACCOUNT_SWITCHER_ACCOUNT: "Work" } };
+    await expect(start().get("agent.create")!({ request }, { paseo: {} })).rejects.toThrow(/Conflicting/);
+  });
+});
