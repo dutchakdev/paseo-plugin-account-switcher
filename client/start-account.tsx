@@ -2,7 +2,7 @@ import * as sdk from "@getpaseo/plugin/client";
 import * as ui from "@getpaseo/plugin/client/ui";
 import { useLayoutEffect, useRef, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { View } from "react-native";
-import { placeAccountControl } from "./web";
+import { fitAccountMenu, placeAccountControl } from "./web";
 import type { AccountState, Provider } from "../shared/contracts";
 import { START_ACCOUNT, StartAccount } from "../shared/start-account";
 import { accountLabelWithTag, switcherCandidates } from "./format";
@@ -43,7 +43,7 @@ function DesktopControl({ children, draft, theme }: { children: ReactNode; draft
   const ref = useRef<View>(null);
   const { border, surface1 } = theme.colors;
   useLayoutEffect(() => placeAccountControl(ref.current, draft, border, surface1), [draft, border, surface1]);
-  return <View ref={ref} collapsable={false}>
+  return <View ref={ref} collapsable={false} onFocus={fitAccountMenu}>
     <View collapsable={false} style={{ justifyContent: "center", borderRadius: 16, flexShrink: 1 }}>{children}</View>
   </View>;
 }

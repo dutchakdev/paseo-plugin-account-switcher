@@ -37,7 +37,14 @@ describe("desktop starting account placement", () => {
   it("uses only the current draft's import row and restores the control when that row disappears", async () => {
     const { placeAccountControl } = await import("../client/web");
     class Box {
-      style = { width: "", display: "", maxWidth: "" };
+      css = new Map<string, string>();
+      style = { width: "", display: "", maxWidth: "",
+        getPropertyValue: (key: string) => this.css.get(key) ?? "",
+        setProperty: (key: string, value: string) => this.css.set(key, value),
+      };
+      lastElementChild: Box | null = null;
+      nextElementSibling: Box | null = null;
+      querySelector(selector: string): Box | null { return selector === '[role="button"]' ? trigger : null; }
       parentElement: Box | null = null;
       firstElementChild: Box | null = null;
       appendChild(child: Box) { child.parentElement = this; }
@@ -46,8 +53,20 @@ describe("desktop starting account placement", () => {
     const home = new Box(), control = new Box(), target = new Box();
     home.firstElementChild = control;
     home.appendChild(control);
-    const row = { matches: () => true, querySelector: () => ({parentElement: {parentElement: target}}) };
-    const composer = { previousElementSibling: row as typeof row | null, parentElement: {} };
+    const trigger = new Box(), glyph = new Box(), label = new Box(), button = new Box();
+    trigger.firstElementChild = new Box();
+    trigger.firstElementChild.firstElementChild = glyph;
+    glyph.nextElementSibling = label;
+    label.css.set("font-size", "14px");
+    button.lastElementChild = new Box();
+    button.parentElement = new Box();
+    button.parentElement.parentElement = target;
+    vi.stubGlobal("getComputedStyle", (node: Box) => ({
+      fontSize: node === button.lastElementChild ? "12px" : "14px", fontWeight: "400", lineHeight: "normal",
+      columnGap: "8px", paddingInline: "12px", borderColor: "gray",
+    }));
+    const row = { matches: () => true, querySelector: () => button };
+    const composer = { previousElementSibling: row as typeof row | null, nextElementSibling: null as typeof row | null, parentElement: {} };
     let hidden = false;
     const slot = { closest: () => ({ parentElement: composer }), getAttribute: () => String(hidden) };
     let layout = () => {};
@@ -58,18 +77,30 @@ describe("desktop starting account placement", () => {
       observe() {}
       disconnect = disconnect;
     });
-    placeAccountControl(home, false, "gray", "black");
+    const inline = placeAccountControl(home, false, "gray", "black");
     expect(control.parentElement).toBe(home);
+    inline?.();
     const cleanup = placeAccountControl(home, true, "gray", "black");
     expect(control.parentElement).toBe(target);
+    expect(label.css.get("font-size")).toBe("12px");
+    expect(glyph.css.get("width")).toBe("14px");
     hidden = true; layout();
     expect(control.style.display).toBe("none");
     composer.previousElementSibling = null; layout();
     expect(control.parentElement).toBe(home);
+    expect(label.css.get("font-size")).toBe("14px");
     hidden = false; composer.previousElementSibling = row; layout();
     expect(control.parentElement).toBe(target);
     cleanup?.();
     expect(control.parentElement).toBe(home);
-    expect(disconnect).toHaveBeenCalledOnce();
+    composer.nextElementSibling = row;
+    const workspace = placeAccountControl(home, false, "gray", "black");
+    expect(control.parentElement).toBe(button.parentElement);
+    expect(button.parentElement.css.get("flex-wrap")).toBe("wrap");
+    expect(label.css.get("white-space")).toBe("normal");
+    workspace?.();
+    expect(control.parentElement).toBe(home);
+    expect(button.parentElement.css.get("flex-wrap")).toBe("");
+    expect(disconnect).toHaveBeenCalledTimes(3);
   });
 });
