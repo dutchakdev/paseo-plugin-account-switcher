@@ -6,6 +6,13 @@
 
 - Choose a starting account for a Claude or Codex chat on New workspace or in the draft composer on supported Paseo clients. The choice leaves your defaults unchanged.
 
+## 0.13.0 - 2026-12-13
+
+### Added
+
+- Restore a managed Claude or Codex sign-in without moving chats first. The plugin verifies the user and organization in an isolated profile. For older signed-out Claude profiles without a recorded identity, review and confirm the account for linked chats.
+- Check sign-in directly from a chat and restart an idle session on its recovered account. Existing chats, pending choices and defaults keep their account. Recovered profiles require Account Switcher 0.13.0 or newer.
+
 ### Fixed
 
 - The Usage view prefers a verified account when copies of the same login have different sign-in states. Accounts cleans up its screen when the sidebar fails to register.

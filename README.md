@@ -82,6 +82,15 @@ After sign-in, the plugin verifies the account and refreshes its limits. To chec
 
 Closing the dialog leaves **Continue sign-in** on the account. **Cancel sign-in** stops the process before releasing the profile. While sign-in is active, the account cannot be applied, made the default, or deleted. A failed start leaves the account available for **Retry sign-in** without creating a duplicate. Plugin reloads stop pending sign-ins; start again afterward.
 
+### When a chat cannot switch to a signed-out account
+
+Select **Check sign-in** on the account in the chat switcher. This checks the CLI again without applying a switch. For a signed-out Claude profile, the plugin also asks Claude Code to renew an expired token when possible. If the check succeeds, choose the account and select **Apply** when the chat is idle. Otherwise, Accounts opens.
+
+- **Sign in** on an account already in use requires the same user and organization (Codex checks the workspace and member). The CLI signs in to a separate directory. Only a verified match replaces the active profile. Canceling or signing in as someone else leaves the original profile in place. Chats, pending selections and defaults keep their account. A running CLI picks up the new profile on its next start. Previous profile directories and saved sign-ins remain on the daemon until you remove the account. Once a profile has been recovered, use Account Switcher 0.13.0 or later on this daemon. Earlier launchers cannot open the new directory.
+- **Confirm account for these chats** appears after signing in to a signed-out Claude profile that predates identity tracking. The old identity is unknown. Review the email, Claude organization ID and number of linked chats, including archived and pending ones. Confirm only if the displayed account should be used for those chats. Cancel to leave the existing profile untouched. The plugin verifies the identity again and remembers it for subsequent sign-ins.
+- To pick up the new profile in a running chat, open the account chip, select **current · restart**, then **Restart on this account** when idle. This restarts the provider session and keeps chat history.
+- **Add separate account** is available when a matching identity cannot be established, such as a Codex workspace without a recorded member or a profile with conflicting identity information. Give the new account a distinct name, sign in, then select it and **Apply** in the chats you need. No chats move automatically. To reuse the old profile directly, first switch away any chats still using it, including archived chats and unconfirmed launches.
+
 If a Claude attempt stays on **Preparing sign-in…** after updating Claude Code, update Account Switcher to 0.11.2 or later, then cancel the attempt and sign in again. The plugin requests Claude Code's full sign-in link to verify that the pasted code belongs to the current attempt.
 
 If Claude shows **sign-in unavailable** after a Mac restarts, open **Keychain Access** on the Mac running Paseo and unlock the **login** keychain. Allow Claude Code to read its credentials if macOS prompts, then select **Check sign-in** in Accounts. The plugin preserves the saved account and its agent bindings while access is unavailable.
@@ -120,7 +129,7 @@ To keep the default binding, for example when one provider holds both work and p
 
 Limits come from the plugin's last reading, so creating an agent does not wait for a provider's limits. It does run the official sign-in check for the default, and for each further account it tries.
 
-Before signing in again, switch agents away from that profile. To remove a managed account, clear its default and all current or pending selections first. Removal asks for confirmation. **Archived agents retain their account binding for resume**; restore and switch them before removing the account. **Current CLI** accounts cannot be removed.
+To remove a managed account, clear its default and all current or pending selections first. Removal asks for confirmation. **Archived agents retain their account binding for resume**; restore and switch them before removing the account. **Current CLI** accounts cannot be removed.
 
 ### Start an agent on a chosen account
 

@@ -13,9 +13,9 @@ import { useAction } from "./data";
 import { accountStatus, errorMessage, isKey, PAID_TAG, spendLimitSentence } from "./format";
 import { accountAvailable, type LoginMode } from "./login";
 
-export type SignInActions = { onStarted(account: Account, session: LoginSession): void; onResume(account: Account, sessionId: string): void };
+export type SignInActions = { onSeparate(account: Account): void; onStarted(account: Account, session: LoginSession): void; onResume(account: Account, sessionId: string): void };
 
-export function AccountCard({ account, state, snapshot, checksOff, now, theme, layout, host, onChanged, onStarted, onResume }: AccountsProps & SignInActions & {
+export function AccountCard({ account, state, snapshot, checksOff, now, theme, layout, host, onChanged, onSeparate, onStarted, onResume }: AccountsProps & SignInActions & {
   account: Account; state: AccountState; snapshot: UsageSnapshot | undefined; checksOff: boolean; now: number;
 }) {
   const rename = useRpc(renameAccount);
@@ -38,6 +38,11 @@ export function AccountCard({ account, state, snapshot, checksOff, now, theme, l
   const status = accountStatus(account, snapshot);
   const busy = action.isPending;
   const needsLogin = managed && !loginSession && (account.authStatus === "needs_auth" || snapshot?.status === "needs_auth");
+  const separate = account.boundSignIn === "separate";
+  const guidance = separate
+    ? "This profile is in use and the original user is unknown. Check sign-in or add a separate account, then switch the chats you need."
+    : account.boundSignIn === "confirm" ? "After signing in, review the Claude account before linking it to your existing chats."
+    : account.boundSignIn === "verify" ? "Sign in with the same user and organization. Existing chats keep their account." : null;
   const blockers = accountRemovalBlockers(account, state);
   const beginLogin = (mode?: LoginMode) => action.run(async () => {
     setNotice(null);
@@ -47,7 +52,8 @@ export function AccountCard({ account, state, snapshot, checksOff, now, theme, l
   });
   const checkSignIn = () => action.run(async () => {
     setNotice(null);
-    setNotice(signInFeedback(await check({ accountId: account.id })));
+    const checked = await check({ accountId: account.id });
+    setNotice(checked.authStatus === "needs_auth" && guidance ? { text: guidance, tone: "warning" } : signInFeedback(checked));
   });
   const changeDefault = (value: boolean) => action.run(() => setDefault({ provider: account.provider, accountId: value ? account.id : null }));
   const saveName = () => {
@@ -108,12 +114,15 @@ export function AccountCard({ account, state, snapshot, checksOff, now, theme, l
       </Modal> : null}
     </View></SettingsCard>;
   }
-  const loginButtons = () => account.provider === "codex" ? <>
+  const loginButtons = () => separate
+    ? <Button theme={theme} variant="primary" disabled={busy} onPress={() => { setPanel("none"); onSeparate(account); }}>Add separate account</Button>
+    : account.provider === "codex" ? <>
     <Button theme={theme} variant="primary" disabled={busy} onPress={() => beginLogin("device")}>Sign in with code</Button>
     <Button theme={theme} disabled={busy} onPress={() => beginLogin("browser")}>Use browser</Button>
   </> : <Button theme={theme} variant="primary" disabled={busy} onPress={() => beginLogin()}>Sign in</Button>;
   const meta = [account.email, !managed ? "Host CLI" : null, inUse ? `${inUse} agent${inUse === 1 ? "" : "s"}` : null, pending ? `${pending} pending` : null].filter(Boolean).join(" · ");
-  const visibleNotice = visibleSignInFeedback(account, notice);
+  const visibleNotice = needsLogin && guidance && !notice
+    ? { text: guidance, tone: "warning" as const } : visibleSignInFeedback(account, notice);
   return <SettingsCard><View accessibilityLabel={`Account ${account.label}`} style={{ padding: layout.compact ? 12 : 16, gap: 10, minWidth: 0 }}>
     <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, flexWrap: "wrap" }}>
       <View style={{ flex: 1, minWidth: 160, gap: 4 }}>
@@ -141,8 +150,10 @@ export function AccountCard({ account, state, snapshot, checksOff, now, theme, l
           setNotice({ text: "Sign-in canceled.", tone: "muted" });
         })}>Cancel sign-in</Button>
       </View>
-    </View> : needsLogin ? <View style={row}>{loginButtons()}</View>
-      : account.authStatus !== "ready" ? <View style={row}><Button theme={theme} disabled={busy} onPress={checkSignIn}>{busy ? "Checking…" : "Check sign-in"}</Button></View> : null}
+    </View> : needsLogin || account.authStatus !== "ready" ? <View style={row}>
+      {needsLogin ? loginButtons() : null}
+      <Button theme={theme} disabled={busy} onPress={checkSignIn}>{busy ? "Checking…" : "Check sign-in"}</Button>
+    </View> : null}
     {panel === "none" && visibleNotice ? <Notice theme={theme} tone={visibleNotice.tone}>{visibleNotice.text}</Notice> : null}
     {panel === "none" && action.error ? <Notice theme={theme} tone="danger">{errorMessage(action.error)}</Notice> : null}
     <QuotaSummary theme={theme} snapshot={snapshot} now={now} compact={layout.compact} hideAuth={Boolean(needsLogin || visibleNotice)}
@@ -156,7 +167,7 @@ export function AccountCard({ account, state, snapshot, checksOff, now, theme, l
             <SettingsAction label="Limits" actionLabel="Refresh" disabled={busy || checksOff || Boolean(loginSession)} onPress={() => action.run(() => refresh({ accountId: account.id }))} />
             {managed ? <SettingsAction label="Account name" actionLabel="Rename" disabled={busy} onPress={() => { setLabel(account.label); setNotice(null); setPanel("rename"); }} /> : null}
           </SettingsCard>
-          {managed && !loginSession && !needsLogin ? <View style={{ gap: 6 }}><Text style={muted(theme)}>Sign in again</Text><View style={row}>{loginButtons()}</View></View> : null}
+          {managed && !loginSession && !needsLogin ? <View style={{ gap: 6 }}><Text style={muted(theme)}>{guidance ?? "Sign in again"}</Text><View style={row}>{loginButtons()}</View></View> : null}
           {!managed ? <Text style={muted(theme)}>Uses this host’s CLI sign-in. Manage it in the CLI; it cannot be removed here.</Text> : null}
           {managed ? <Button theme={theme} variant="danger" disabled={busy} onPress={() => { setNotice(null); setPanel("remove"); }}>Remove account</Button> : null}
         </> : panel === "rename" ? <View style={{ gap: 12 }}>

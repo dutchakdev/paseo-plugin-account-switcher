@@ -1,4 +1,6 @@
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { validProfile } from "./profile-home";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { LoginSession } from "../shared/contracts";
 import type { Registry, StoredAccount } from "./store";
@@ -9,6 +11,7 @@ import { createLoginProcess, type CreateLoginProcess, type LoginProcess } from "
 type Entry = {
   value: LoginSession; process?: LoginProcess; timer?: ReturnType<typeof setTimeout>;
   buffer: string; nativeLoginId?: string; nativeSuccess: boolean; stopped: boolean;
+  decide?: (approved: boolean) => void;
   pendingCompletions: Array<Record<string, unknown>>; finishing?: Promise<void>;
 };
 export type LoginDependencies = {
@@ -42,7 +45,7 @@ export class LoginSessions {
     if (account.source !== "managed") throw new Error("Add a separate account for isolated sign-in.");
     const command = accountCommand(registry, account.provider);
     await assertManagedCommand(account.provider, command.slice(1));
-    if (!(await lstat(account.home)).isDirectory() || await realpath(account.home) !== join(await realpath(root), "accounts", account.id, account.provider)) throw new Error("The isolated account profile is missing or redirected.");
+    if (!await validProfile(root, account)) throw new Error("The isolated account profile is missing or redirected.");
     await prepareProfile({ provider: account.provider, home: account.home, sourceHome: registry.sourceHomes[account.provider], sourceEnvironment: registry.sourceEnvironment[account.provider] });
     const cwd = join(root, "login", account.id); await mkdir(cwd, { recursive: true, mode: 0o700 });
     if (this.disposed) throw new Error("Account sign-in is shutting down. Try again shortly.");
@@ -61,8 +64,9 @@ export class LoginSessions {
         receiptPath: join(root, "logins", `${account.id}.json`), loginToken: sessionId,
         onData: (stream, data) => this.receive(entry, stream, data),
         onExit: (code, receiptWritten) => {
+          if (entry.stopped) return;
           entry.stopped = true; clearTimeout(entry.timer); clearDetails(entry.value); entry.buffer = ""; entry.pendingCompletions = [];
-          const successful = code === 0 && (account.provider === "claude" || entry.nativeSuccess);
+          const successful = !entry.value.error && code === 0 && (account.provider === "claude" || entry.nativeSuccess);
           entry.finishing = (async () => {
             if (receiptWritten) {
               entry.value.status = "verifying";
@@ -71,7 +75,7 @@ export class LoginSessions {
             }
             entry.value.status = "error";
             entry.value.error ??= receiptWritten ? "Sign-in was not completed. Start sign-in again." : "Sign-in stopped unexpectedly. Wait a moment, then cancel this attempt before trying again.";
-          })().catch(() => { entry.value.status = "error"; entry.value.error = "Could not verify sign-in. Check the account and try again."; });
+          })().catch(error => { entry.value.status = "error"; entry.value.error = error instanceof LoginRefusal ? error.message : "Could not verify sign-in. Check the account and try again."; });
         },
       });
       // Establish the crash watchdog before persisting a login reservation. The
@@ -147,6 +151,41 @@ export class LoginSessions {
     entry.value.status = "error"; entry.value.error = message; clearDetails(entry.value); entry.buffer = ""; entry.pendingCompletions = []; clearTimeout(entry.timer);
     try { await entry.process?.stop(); } catch { entry.value.error = "Could not confirm that sign-in stopped. Try canceling again shortly."; }
   }
+  // A legacy link is a separate user decision after native login. Never persist
+  // the approval or resume it from a watchdog receipt after a daemon restart.
+  requestConfirmation(accountId: string, sessionId: string, details: Omit<NonNullable<LoginSession["confirmation"]>, "id">): Promise<boolean> {
+    const entry = this.entries.get(accountId);
+    if (!entry || this.disposed || !this.verifying(accountId, sessionId)) return Promise.resolve(false);
+    const remaining = Date.parse(entry.value.expiresAt!) - Date.now();
+    if (!(remaining > 0)) return Promise.resolve(false);
+    entry.value.status = "confirm";
+    entry.value.confirmation = { ...details, id: randomUUID() };
+    return new Promise(resolve => {
+      entry.decide = approved => {
+        clearTimeout(entry.timer);
+        delete entry.decide;
+        delete entry.value.confirmation;
+        entry.value.status = "verifying";
+        resolve(approved);
+      };
+      entry.timer = setTimeout(() => {
+        entry.value.error = "Confirmation expired. Start sign-in again.";
+        entry.decide?.(false);
+      }, remaining);
+      entry.timer.unref();
+    });
+  }
+  confirm(accountId: string, sessionId: string, confirmationId: string): LoginSession {
+    const entry = this.entries.get(accountId);
+    if (this.disposed || !entry?.decide || entry.value.id !== sessionId || entry.value.status !== "confirm"
+      || entry.value.confirmation?.id !== confirmationId || Date.now() >= Date.parse(entry.value.expiresAt!)) throw stale();
+    entry.decide(true);
+    return structuredClone(entry.value);
+  }
+  verifying(accountId: string, sessionId: string): boolean {
+    const entry = this.entries.get(accountId);
+    return entry?.value.id === sessionId && entry.value.status === "verifying" && !entry.value.error;
+  }
   has(accountId: string, sessionId: string): boolean { return this.entries.get(accountId)?.value.id === sessionId; }
   status(accountId: string, sessionId: string): LoginSession {
     const entry = this.entries.get(accountId); if (!entry || entry.value.id !== sessionId) throw stale();
@@ -163,7 +202,7 @@ export class LoginSessions {
   }
   async cancel(accountId: string, sessionId: string): Promise<void> {
     const entry = this.entries.get(accountId); if (!entry || entry.value.id !== sessionId) throw stale();
-    entry.value.error = "Sign-in canceled."; clearDetails(entry.value); entry.buffer = ""; entry.pendingCompletions = []; clearTimeout(entry.timer);
+    entry.value.error = "Sign-in canceled."; entry.decide?.(false); clearDetails(entry.value); entry.buffer = ""; entry.pendingCompletions = []; clearTimeout(entry.timer);
     if (!entry.stopped && entry.nativeLoginId) entry.process?.write(JSON.stringify({ id: 3, method: "account/login/cancel", params: { loginId: entry.nativeLoginId } }) + "\n");
     await entry.process?.stop(); await entry.finishing;
     entry.value.status = "error"; clearDetails(entry.value);

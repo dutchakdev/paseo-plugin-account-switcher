@@ -5,7 +5,11 @@ import { z } from "zod";
 import { AccountSchema, BindingSchema, ProviderSchema, type AccountKind, type Provider, type AccountState } from "../shared/contracts";
 import { atomicWrite, isMissing } from "./files";
 
-export const StoredAccountSchema = AccountSchema.extend({ home: z.string(), recoveryPrincipal: z.string().nullable().optional(), identityKey: z.string().nullable(), generation: z.number().int(), loginToken:z.string().nullable().default(null), models: z.array(z.string()).nullable().default(null) });
+export const StoredAccountSchema = AccountSchema.omit({boundSignIn:true,canRestart:true}).extend({
+  profileRevision: z.string().uuid().optional(),
+  stagedRevision: z.string().uuid().optional(),
+  retiredRevisions: z.array(z.string().uuid().nullable()).optional(),
+  home: z.string(), recoveryPrincipal: z.string().nullable().optional(), identityKey: z.string().nullable(), generation: z.number().int(), loginToken:z.string().nullable().default(null), models: z.array(z.string()).nullable().default(null) });
 export type StoredAccount = z.infer<typeof StoredAccountSchema>;
 export const StoredBindingSchema = BindingSchema.extend({ launchAccountId: z.string().nullable(), launchToken: z.string().nullable(), registrationObserved:z.boolean().default(false), boundAt:z.string().optional(), returnTo: z.string().nullable().default(null) });
 export type StoredBinding = z.infer<typeof StoredBindingSchema>;
@@ -28,6 +32,25 @@ export const RegistrySchema = z.object({
  integration: z.object({enabled:z.boolean(),error:z.string().nullable(),providers:z.array(ProviderSchema).default(["claude","codex"])}),
 });
 export type Registry = z.infer<typeof RegistrySchema>;
+/** A selection for an agent already on another account has not used this profile yet. */
+export function profileInUse(state: Registry, id: string): boolean {
+  return state.bindings.some(b => b.currentAccountId === id || b.launchAccountId === id ||
+    b.returnTo === id || (b.currentAccountId === null && b.pendingAccountId === id));
+}
+
+// Only pre-tracking Claude profiles lack the field. A null value records
+// incomplete or conflicting evidence and must never fall back to manual linking.
+export function needsLinkConfirmation(account: StoredAccount): boolean {
+  return account.provider === "claude" && account.kind === "subscription" && account.source === "managed"
+    && account.authStatus === "needs_auth" && !account.identityKey && account.recoveryPrincipal === undefined;
+}
+
+function publicAccount(state: Registry, account: StoredAccount) {
+  const bound = account.source === "managed" && account.kind === "subscription" && profileInUse(state, account.id);
+  const mode = account.recoveryPrincipal ? "verify" : needsLinkConfirmation(account) ? "confirm" : "separate";
+  return AccountSchema.parse({ ...account, boundSignIn: bound ? mode : undefined, canRestart: account.profileRevision ? true : undefined });
+}
+
 export async function readRegistry(root: string): Promise<Registry> {
   return RegistrySchema.parse(JSON.parse(await readFile(join(root, "registry.json"), "utf8")));
 }
@@ -73,7 +96,7 @@ export class AccountStore {
  async snapshot():Promise<AccountState> {
    const state=await this.read();
    const status=(provider:Provider)=>({available:state.available[provider],integrated:state.integration.enabled&&state.integration.providers.includes(provider)});
-   return { accounts:state.accounts.map(a=>AccountSchema.parse(a)),bindings:state.bindings.map(b=>BindingSchema.parse(b)),defaults:state.defaults,fallback:state.fallback,autoFailover:state.autoFailover,keyFallback:state.keyFallback,integration:{enabled:state.integration.enabled,error:state.integration.error},providers:{claude:status("claude"),codex:status("codex")} };
+   return { accounts:state.accounts.map(a=>publicAccount(state,a)),bindings:state.bindings.map(b=>BindingSchema.parse(b)),defaults:state.defaults,fallback:state.fallback,autoFailover:state.autoFailover,keyFallback:state.keyFallback,integration:{enabled:state.integration.enabled,error:state.integration.error},providers:{claude:status("claude"),codex:status("codex")} };
  }
  async add(provider:Provider,label:string,kind:AccountKind="subscription"):Promise<StoredAccount> {
    return this.change(state=>{const account:StoredAccount={id:randomUUID(),provider,label:label.trim(),kind,source:"managed",home:"",email:null,plan:null,authStatus:"needs_auth",createdAt:new Date().toISOString(),identityKey:null,generation:0,loginToken:null,models:null};account.home=join(this.root,"accounts",account.id,provider);state.accounts.push(account);return account;});
@@ -94,7 +117,10 @@ export class AccountStore {
        binding={agentId,provider,currentAccountId:`system-${provider}`,pendingAccountId:null,status:"ready",error:null,launchAccountId:`system-${provider}`,launchToken:null,registrationObserved:true,returnTo:null};
        state.bindings.push(binding);
      }
-     binding.pendingAccountId=accountId===binding.currentAccountId?null:accountId;binding.error=null;binding.status="ready";binding.launchToken=null;binding.registrationObserved=true;return binding;
+     // A running process keeps the previous home after recovery. Applying its
+     // own account again restarts only this chat through the normal idle guard.
+     const restart=accountId&&accountId===binding.currentAccountId&&accountFrom(state,accountId).profileRevision;
+     binding.pendingAccountId=accountId===binding.currentAccountId&&!restart?null:accountId;binding.error=null;binding.status="ready";binding.launchToken=null;binding.registrationObserved=true;return binding;
    });
  }
  async updateIdentity(id:string,update:Pick<StoredAccount,"recoveryPrincipal"|"identityKey"|"email"|"plan"|"authStatus">,expected?:Pick<StoredAccount,"generation"|"loginToken">):Promise<StoredAccount> {

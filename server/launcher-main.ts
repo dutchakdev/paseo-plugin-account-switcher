@@ -1,5 +1,5 @@
+import { profileHome, validProfile } from "./profile-home";
 import { spawn } from "node:child_process";
-import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { readRegistry } from "./store";
 import { assertManagedCommand, buildAccountEnv, prepareProfile } from "./profiles";
@@ -34,15 +34,15 @@ async function main(): Promise<void> {
   if (login && (account?.source !== "managed" || account?.kind === "apiKey")) throw new LauncherError("Only managed account profiles support this login command.");
   if (!login && account?.loginToken) throw new LauncherError("Account login is still in progress; launch refused.");
   if (account?.source === "managed") {
-    if (!/^[a-zA-Z0-9_-]+$/.test(account.id) || resolve(account.home) !== join(root, "accounts", account.id, provider)) throw new LauncherError("Assigned account profile path is invalid; launch refused.");
+    if (!/^[a-zA-Z0-9_-]+$/.test(account.id) || resolve(account.home) !== profileHome(root, account)) throw new LauncherError("Assigned account profile path is invalid; launch refused.");
     if (login) {
-      if (!account.loginToken) throw new LauncherError("Start this account login from Paseo before running the login launcher.");
+      if (!account.loginToken || account.stagedRevision) throw new LauncherError("Start this account login from Paseo before running the login launcher.");
       loginCompletion = { path: join(root, "logins", `${account.id}.json`), loginToken: account.loginToken };
     }
     try { await assertManagedCommand(provider, [...command.slice(1), ...args]); }
     catch { throw new LauncherError("Provider arguments override account isolation; launch refused."); }
     try {
-      if (!(await lstat(account.home)).isDirectory() || await realpath(account.home) !== join(await realpath(root), "accounts", account.id, provider)) throw new Error();
+      if (!await validProfile(root, account)) throw new Error();
     } catch { throw new LauncherError("Assigned account profile is missing or redirected; launch refused. Restore the profile or select another account."); }
     try { await prepareProfile({ provider, home: account.home, sourceHome: registry.sourceHomes[provider], sourceEnvironment: registry.sourceEnvironment[provider], kind: account.kind }); } catch { throw new LauncherError("Account profile preparation failed; inspect shared provider configuration."); }
     // The plugin can release a new agent's binding while this waited, and then nothing keeps the profile from being removed or signed in again.

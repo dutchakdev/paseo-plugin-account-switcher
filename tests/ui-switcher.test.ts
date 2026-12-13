@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import type { Account, AccountState, UsageSnapshot } from "../shared/contracts";
 
 const fixture = vi.hoisted(() => ({
+  rpc: vi.fn(), runs: [] as Promise<unknown>[],
   accounts: undefined as AccountState | undefined,
   usage: undefined as { accounts: UsageSnapshot[] } | undefined,
 }));
@@ -12,16 +13,16 @@ vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressab
 vi.mock("@getpaseo/plugin/client", () => ({
   useAgent: () => ({ status: "idle", provider: "claude", attentionReason: null }),
   usePaseo: () => ({ agents: { ref: () => ({ refresh: async () => null, subscribe: () => () => {} }) } }),
-  useRpc: () => async () => ({}),
+  useRpc: (contract: {name:string}) => (input: unknown) => fixture.rpc(contract.name, input),
 }));
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: { status: "idle", activeTurn: null, pendingPermissions: [] }, isPending: false, error: null }),
+  useQuery: () => ({ data: { provider: "claude", status: "idle", activeTurn: null, pendingPermissions: [] }, isPending: false, error: null }),
   useQueryClient: () => ({ setQueryData: () => {} }),
 }));
 vi.mock("../client/data", () => ({
   useAccountsData: () => ({ accounts: { data: fixture.accounts, error: null }, usage: { data: fixture.usage, error: null } }),
   useNow: () => Date.parse("2026-12-08T12:00:00Z"),
-  useAction: () => ({ isPending: false, error: null, run: () => {} }),
+  useAction: () => ({ isPending: false, error: null, run: (action:()=>Promise<unknown>) => fixture.runs.push(action()) }),
 }));
 
 const { AgentSwitcher } = await import("../client/switcher");
@@ -66,4 +67,28 @@ describe("AgentSwitcher candidate rows", () => {
     expect(keyText).not.toMatch(/%|left|reset|5-hour/i);
     expect(text(row(rendered, "Acc sub"))).toMatch(/%|left|reset|5-hour/i);
   });
+});
+
+it.each(["needs_auth","ready"] as const)("checks an unavailable pending subscription without applying it (%s)",async authStatus=>{
+ const state=fixture.accounts!;
+ state.accounts[1].authStatus="needs_auth";
+ state.bindings[0].pendingAccountId="sub";
+ const openAccounts=vi.fn();
+ fixture.rpc.mockReset().mockResolvedValue({...state.accounts[1],authStatus});
+ const rendered=AgentSwitcher({theme:{colors:{}},host:{id:"host"},agentId:"agent-1",onChanged:vi.fn(),openAccounts,close:vi.fn()} as never);
+ const check=elements(rendered).find(e=>e.props.accessibilityLabel==="Check sign-in for Acc sub")!;
+ expect(check.props).toMatchObject({disabled:false});
+ (check.props as {onPress:()=>void}).onPress();
+ await Promise.all(fixture.runs.splice(0));
+ expect(fixture.rpc).toHaveBeenCalledExactlyOnceWith("auth.check",{accountId:"sub"});
+ expect(openAccounts).toHaveBeenCalledTimes(authStatus==="ready"?0:1);
+});
+
+it("lets an existing chat restart on its recovered account",()=>{
+ const state=fixture.accounts!;
+ state.accounts[0].canRestart=true;
+ state.bindings[0].pendingAccountId="sys";
+ const rendered=AgentSwitcher({theme:{colors:{}},host:{id:"host"},agentId:"agent-1",onChanged:vi.fn(),openAccounts:vi.fn(),close:vi.fn()} as never);
+ expect(row(rendered,"Acc sys").props).toMatchObject({disabled:false});
+ expect(text(rendered)).toContain("Restart on this account");
 });
