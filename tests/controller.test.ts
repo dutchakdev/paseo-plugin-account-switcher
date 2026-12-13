@@ -866,3 +866,18 @@ describe("native reload", () => {
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/broken-agent with paseo failed \(code 1\): .* Error: Cannot find module '\/agent'$/));
   });
 });
+
+it("checks a signed-out managed Claude account for CLI renewal without moving bound agents",async()=>{
+ const controller=await start();
+ const account=await controller.store.add("claude","Work");
+ await controller.store.prepare("archived","claude",account.id);
+ await controller.store.change(r=>{r.commands.claude=["fixture-cli"];r.bindings[0].currentAccountId=account.id;});
+ const before=await controller.store.read();
+ expect((await controller.store.snapshot()).accounts.find(a=>a.id===account.id)?.boundSignIn).toBe("confirm");
+ mocks.renewExpiredClaudeToken.mockResolvedValue(true);
+ const checked=await controller.finishLogin(account.id);
+ expect(mocks.renewExpiredClaudeToken).toHaveBeenCalledOnce();
+ expect(mocks.renewExpiredClaudeToken.mock.invocationCallOrder[0]).toBeLessThan(mocks.probeAccount.mock.invocationCallOrder[0]);
+ expect(checked.authStatus).toBe("ready");
+ expect((await controller.store.read()).bindings).toEqual(before.bindings);
+});

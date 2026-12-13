@@ -31,7 +31,7 @@ function text(tree:unknown){return elements(tree).flatMap(e=>[e.props.children].
 const account:Account={id:"work",provider:"claude",kind:"subscription",source:"managed",label:"Work",email:null,plan:null,authStatus:"ready",createdAt:"2026-11-06",login:null};
 function mount(compact=false,source:Account["source"]="managed"){
   const state={defaults:{claude:"work",codex:null},bindings:[]} as unknown as AccountState;
-  const props={account:{...account,source},state,snapshot:undefined,checksOff:false,now:Date.now(),theme:{colors:{}},layout:{compact},host:{id:"host"},onChanged:vi.fn(),onStarted:vi.fn(),onResume:vi.fn()};
+  const props={account:{...account,source},state,snapshot:undefined,checksOff:false,now:Date.now(),theme:{colors:{}},layout:{compact},host:{id:"host"},onChanged:vi.fn(),onStarted:vi.fn(),onResume:vi.fn(),onSeparate:vi.fn()};
   const render=()=>{fixture.render();return AccountCard(props as never);};
   return {render,props};
 }
@@ -80,7 +80,7 @@ function mountKey(patch:Partial<Account>={},statePatch:Partial<AccountState>={})
     email:null,plan:"API key",authStatus:"ready",createdAt:"2026-12-08",login:null,...patch,
   };
   const state={defaults:{claude:null,codex:null},bindings:[],...statePatch} as unknown as AccountState;
-  const props={account:keyAccount,state,snapshot:undefined,checksOff:false,now:Date.now(),theme:{colors:{}},layout:{compact:false},host:{id:"host"},onChanged:vi.fn(),onStarted:vi.fn(),onResume:vi.fn()};
+  const props={account:keyAccount,state,snapshot:undefined,checksOff:false,now:Date.now(),theme:{colors:{}},layout:{compact:false},host:{id:"host"},onChanged:vi.fn(),onStarted:vi.fn(),onResume:vi.fn(),onSeparate:vi.fn()};
   const render=()=>{fixture.render();return AccountCard(props as never);};
   return {render,props};
 }
@@ -137,4 +137,38 @@ describe("API key card",()=>{
     await Promise.all(fixture.runs);
     expect(fixture.rpc).toHaveBeenLastCalledWith("accounts.remove",{accountId:"backup"});
   });
+});
+
+it.each([true,false])("offers a separate account instead of a blocked login, compact=%s",compact=>{
+ const {render,props}=mount(compact);
+ props.account.boundSignIn="separate";props.account.authStatus="needs_auth";
+ expect(button(render(),"Sign in")).toBeUndefined();
+ expect(button(render(),"Check sign-in")).toBeDefined();
+ expect(text(render())).not.toContain("Sign in to this account to use it");
+ button(render(),"Add separate account").props.onPress!();
+ expect(props.onSeparate).toHaveBeenCalledWith(props.account);
+ expect(fixture.rpc).not.toHaveBeenCalled();
+ props.account.authStatus="ready";
+ button(render(),"Manage Work").props.onPress!();
+ expect(button(render(),"Sign in")).toBeUndefined();
+ expect(button(render(),"Add separate account")).toBeDefined();
+});
+
+it("explains the same-user requirement before starting an isolated sign-in",async()=>{
+ const {render,props}=mount();
+ props.account.boundSignIn="verify";props.account.authStatus="needs_auth";
+ expect(text(render())).toContain("same user and organization");
+ button(render(),"Sign in").props.onPress!();
+ await Promise.all(fixture.runs);
+ expect(fixture.rpc).toHaveBeenCalledExactlyOnceWith("auth.start",{accountId:"work"});
+});
+
+it("opens sign-in for an old Claude profile with a manual confirmation step",async()=>{
+ const {render,props}=mount(true);
+ props.account.boundSignIn="confirm";props.account.authStatus="needs_auth";
+ expect(text(render())).toContain("review the Claude account");
+ expect(button(render(),"Add separate account")).toBeUndefined();
+ button(render(),"Sign in").props.onPress!();
+ await Promise.all(fixture.runs);
+ expect(fixture.rpc).toHaveBeenCalledExactlyOnceWith("auth.start",{accountId:"work"});
 });

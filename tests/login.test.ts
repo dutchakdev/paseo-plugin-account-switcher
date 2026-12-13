@@ -8,8 +8,8 @@ import { AccountStore } from "../server/store";
 import { AccountController } from "../server/controller";
 import type { LoginProcessOptions } from "../server/login-process";
 
-const boundaries=vi.hoisted(()=>({probe:vi.fn()}));
-vi.mock("../server/auth",async original=>({...await original<typeof import("../server/auth")>(),probeAccount:boundaries.probe}));
+const boundaries=vi.hoisted(()=>({probe:vi.fn(),remove:vi.fn()}));
+vi.mock("../server/auth",async original=>({...await original<typeof import("../server/auth")>(),probeAccount:boundaries.probe,removeAccountCredentials:boundaries.remove}));
 vi.mock("../server/usage",async original=>({...await original<typeof import("../server/usage")>(),createUsageService:()=>({start:vi.fn(),close:vi.fn(async()=>{}),invalidate:vi.fn(),refresh:vi.fn(async()=>[]),list:vi.fn(async()=>[])})}));
 const roots:string[]=[],closers:Array<()=>Promise<void>>=[];
 beforeEach(()=>{boundaries.probe.mockReset().mockResolvedValue({identityKey:"fixture-account",email:"fixture@example.test",plan:"plus",authStatus:"ready"});});
@@ -106,11 +106,11 @@ it("caps login time and stops the process before calling completion",async()=>{
  expect(f.finish).toHaveBeenCalledWith(f.account.id,"attempt-one",false);
 });
 
-async function controllerFixture(){
+async function controllerFixture(provider:"claude"|"codex"="codex"){
  const root=await mkdtemp(join(tmpdir(),"account-login-controller-"));roots.push(root);
  const fake=transport(),controller=new AccountController(root,{createProcess:fake.createProcess});closers.push(()=>controller.close());await controller.ready;
  await controller.store.change(state=>{state.sourceHomes={claude:join(root,"source-claude"),codex:join(root,"source-codex")};state.commands={claude:[process.execPath],codex:[process.execPath]};});
- const account=await controller.add("codex","Fixture account");
+ const account=await controller.add(provider,"Fixture account");
  const paseo={} as PaseoApi;
  return{root,fake,controller,account,paseo};
 }
@@ -186,4 +186,141 @@ it("recovers an interrupted background reservation only after its matching watch
  await writeFile(join(f.root,"logins",f.account.id+".json"),JSON.stringify({loginToken:"interrupted-session",exitCode:1,finishedAt:new Date().toISOString()}));
  await f.controller.cancelLogin(f.paseo,f.account.id,"interrupted-session");
  expect((await f.controller.store.read()).accounts.find(a=>a.id===f.account.id)).toMatchObject({loginToken:null,login:null});
+});
+
+const known={identityKey:"workspace",recoveryPrincipal:"known-member",email:"user@example.test",plan:"plus",authStatus:"ready" as const};
+async function boundFixture(provider:"claude"|"codex"="claude"){
+ const f=await controllerFixture(provider),store=f.controller.store,id=f.account.id;
+ const original=await store.updateIdentity(id,known);
+ await store.prepare("using",provider,id);
+ await store.change(r=>{
+  Object.assign(r.bindings[0],{currentAccountId:id,launchAccountId:id,pendingAccountId:null});
+  r.accounts.find(a=>a.id===id)!.login=null;
+  r.defaults[provider]=id;
+ });
+ await store.prepare("waiting",provider,id);
+ await store.updateIdentity(id,{identityKey:null,email:null,plan:null,authStatus:"needs_auth"});
+ const before=await store.read();
+ boundaries.probe.mockResolvedValue(known);
+ return {...f,store,id,original,before};
+}
+it.each(["claude","codex"] as const)("isolates %s reauthentication and atomically adopts only a verified profile",async provider=>{
+ const {controller,paseo,store,id,fake,before,original}=await boundFixture(provider);
+ const publicAccount=(await store.snapshot()).accounts.find(a=>a.id===id)!;
+ expect(publicAccount.boundSignIn).toBe("verify");
+ expect(publicAccount).not.toHaveProperty("recoveryPrincipal");
+ const session=await controller.startLogin(paseo,id);
+ const home=fake.calls[0].env[provider==="claude"?"CLAUDE_CONFIG_DIR":"CODEX_HOME"]!;
+ expect(home).not.toBe(original.home);
+ expect((await store.read()).accounts.find(a=>a.id===id)).toMatchObject({home:original.home,loginToken:session.id});
+ await expect(controller.startLogin(paseo,id)).rejects.toThrow(/already open/);
+ if(provider==="claude")fake.calls[0].onExit(0,true);
+ else{fake.data(initialize);fake.data(device);fake.data(done);}
+ await vi.waitFor(async()=>expect((await controller.getLoginStatus(id,session.id)).status).toBe("complete"));
+ expect(boundaries.probe.mock.calls[0][0].home).toBe(home);
+ const after=await store.read();
+ expect(after.bindings).toEqual(before.bindings);
+ expect(after.defaults).toEqual(before.defaults);
+ expect(after.accounts.find(a=>a.id===id)).toMatchObject({...known,home,login:null,loginToken:null,retiredRevisions:[null]});
+ expect((await store.snapshot()).accounts.find(a=>a.id===id)).not.toHaveProperty("profileRevision");
+ await store.change(r=>{r.bindings=[];r.defaults[provider]=null;});
+ boundaries.remove.mockClear();
+ await controller.remove(id);
+ expect(boundaries.remove.mock.calls.map(([a])=>a.home)).toEqual([original.home,home]);
+});
+it.each(["other-member",null])("discards another or unknown member of the same Codex workspace (%s)",async recoveryPrincipal=>{
+ const {controller,paseo,store,id,fake,before}=await boundFixture("codex");
+ boundaries.probe.mockResolvedValue({...known,recoveryPrincipal});
+ const session=await controller.startLogin(paseo,id);
+ const home=fake.calls[0].env.CODEX_HOME!;
+ await writeFile(join(home,"auth.json"),"fixture");
+ fake.data(initialize);fake.data(device);fake.data(done);
+ await vi.waitFor(async()=>expect(await controller.getLoginStatus(id,session.id)).toMatchObject({status:"error",error:expect.stringContaining("original account")}));
+ expect(await store.read()).toEqual(before);
+ await expect(readFile(join(home,"auth.json"))).rejects.toMatchObject({code:"ENOENT"});
+});
+it("does not publish an isolated sign-in canceled during verification",async()=>{
+ const {controller,paseo,store,id,fake,original}=await boundFixture();
+ let resume!:()=>void;
+ const gate=new Promise<void>(done=>{resume=done;});
+ boundaries.probe.mockImplementationOnce(async()=>{await gate;return known;});
+ const session=await controller.startLogin(paseo,id);
+ fake.calls[0].onExit(0,true);
+ await vi.waitFor(()=>expect(boundaries.probe).toHaveBeenCalled());
+ const cancel=controller.cancelLogin(paseo,id,session.id);
+ await vi.waitFor(()=>expect(fake.stop).toHaveBeenCalled());
+ resume();await cancel;
+ expect((await store.read()).accounts.find(a=>a.id===id)).toMatchObject({home:original.home,loginToken:null});
+ expect((await controller.getLoginStatus(id,session.id)).status).toBe("error");
+});
+it("requires cleanup before releasing a failed recovery and retries it on cancel",async()=>{
+ const {controller,paseo,store,id,fake,original}=await boundFixture();
+ boundaries.remove.mockRejectedValueOnce(new Error("fixture cleanup failure"));
+ const session=await controller.startLogin(paseo,id);
+ fake.calls[0].onExit(1,true);
+ await vi.waitFor(async()=>expect((await controller.getLoginStatus(id,session.id)).status).toBe("error"));
+ expect((await store.read()).accounts.find(a=>a.id===id)?.loginToken).toBe(session.id);
+ await controller.cancelLogin(paseo,id,session.id);
+ expect((await store.read()).accounts.find(a=>a.id===id)).toMatchObject({loginToken:null,home:original.home});
+});
+
+it("discards an interrupted recovery after restart even with a zero exit receipt",async()=>{
+ const {controller,paseo,store,id,root,original}=await boundFixture();
+ const session=await controller.startLogin(paseo,id);
+ await mkdir(join(root,"logins"),{recursive:true});
+ await writeFile(join(root,"logins",id+".json"),JSON.stringify({loginToken:session.id,exitCode:0}));
+ const restarted=new AccountController(root);
+ closers.push(()=>restarted.close());
+ expect(await restarted.getLoginStatus(id,session.id)).toMatchObject({status:"error"});
+ expect((await store.read()).accounts.find(a=>a.id===id)).toMatchObject({home:original.home,loginToken:null});
+ expect(boundaries.probe.mock.calls.every(([profile])=>profile.home===original.home)).toBe(true);
+});
+
+async function legacyAttempt(){
+ const f=await boundFixture();
+ await f.store.change(r=>{delete r.accounts.find(a=>a.id===f.id)!.recoveryPrincipal;});
+ boundaries.probe.mockResolvedValue({...known,organization:"org"});
+ const session=await f.controller.startLogin(f.paseo,f.id);
+ f.fake.calls[0].onExit(0,true);
+ const status=()=>f.controller.getLoginStatus(f.id,session.id);
+ await vi.waitFor(async()=>expect((await status()).status).toBe("confirm"));
+ const confirmation=(await status()).confirmation!;
+ return {...f,session,status,confirmation,confirm:()=>f.controller.confirmLogin(f.id,session.id,confirmation.id)};
+}
+
+it("requires a one-use decision for a legacy Claude profile and remembers the verified user",async()=>{
+ const {controller,store,id,session,status,confirmation,confirm,original,before}=await legacyAttempt();
+ expect(confirmation).toMatchObject({email:known.email,organization:"org",chats:2});
+ expect((await store.read()).accounts.find(a=>a.id===id)).toMatchObject({home:original.home,loginToken:session.id});
+ expect(JSON.stringify(await store.read())).not.toContain(confirmation.id);
+ await expect(controller.confirmLogin(id,session.id,"stale")).rejects.toThrow();
+ expect((await status()).status).toBe("confirm");
+ expect(await confirm()).toMatchObject({status:"verifying"});
+ await expect(confirm()).rejects.toThrow();
+ await vi.waitFor(async()=>expect((await status()).status).toBe("complete"));
+ const after=await store.read();
+ expect(after.accounts.find(a=>a.id===id)).toMatchObject({...known,loginToken:null});
+ expect(after.bindings).toEqual(before.bindings);
+ expect(after.defaults).toEqual(before.defaults);
+ expect((await store.snapshot()).accounts.find(a=>a.id===id)?.boundSignIn).toBe("verify");
+});
+
+it.each(["changed user","changed chats","cancel","shutdown"] as const)("keeps the old profile on legacy confirmation failure: %s",async reason=>{
+ const {controller,paseo,store,id,session,status,confirm,original}=await legacyAttempt();
+ if(reason==="cancel")await controller.cancelLogin(paseo,id,session.id);
+ else if(reason==="shutdown")await controller.close();
+ else{
+  if(reason==="changed user")boundaries.probe.mockResolvedValue({...known,recoveryPrincipal:"different",organization:"other"});
+  else await store.prepare("new-agent","claude",id);
+  await confirm();
+ }
+ await vi.waitFor(async()=>expect((await status()).status).toBe("error"));
+ expect((await store.read()).accounts.find(a=>a.id===id)).toMatchObject({home:original.home,loginToken:null});
+ await expect(confirm()).rejects.toThrow();
+});
+
+it("never falls back to manual linking after conflicting identity evidence",async()=>{
+ const {controller,paseo,store,id}=await boundFixture();
+ await store.change(r=>{r.accounts.find(a=>a.id===id)!.recoveryPrincipal=null;});
+ await expect(controller.startLogin(paseo,id)).rejects.toThrow(/Switch agents/);
 });

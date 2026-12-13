@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 - 2026-12-13
+
+### Added
+
+- Restore a managed Claude or Codex sign-in without moving chats first. The plugin verifies the user and organization in an isolated profile. For older signed-out Claude profiles without a recorded identity, review and confirm the account for linked chats.
+- Check sign-in directly from a chat and restart an idle session on its recovered account. Existing chats, pending choices and defaults keep their account. Recovered profiles require Account Switcher 0.13.0 or newer.
 
 ### Fixed
 

@@ -57,6 +57,7 @@ export default function contribute(server:PluginServerContext){
  server.handle(rpc.setDefaultAccount,async({provider,accountId},{paseo})=>{await controller.ensureRuntime(paseo);await controller.setDefault(provider,accountId);return{};});
  server.handle(rpc.startLogin,async({accountId,mode},{paseo})=>{await controller.ensureRuntime(paseo);return controller.startLogin(paseo,accountId,mode);});
  server.handle(rpc.getLoginStatus,async({accountId,sessionId})=>controller.getLoginStatus(accountId,sessionId));
+ server.handle(rpc.confirmLogin,async({accountId,sessionId,confirmationId})=>controller.confirmLogin(accountId,sessionId,confirmationId));
  server.handle(rpc.submitLoginCode,async({accountId,sessionId,code})=>controller.submitLoginCode(accountId,sessionId,code));
  server.handle(rpc.checkLogin,async({accountId},{paseo})=>{await controller.ensureRuntime(paseo);return controller.finishLogin(accountId);});
  server.handle(rpc.cancelLogin,async({accountId,sessionId},{paseo})=>{await controller.ensureRuntime(paseo);return controller.cancelLogin(paseo,accountId,sessionId);});
@@ -72,6 +73,7 @@ export default function contribute(server:PluginServerContext){
    const switched=await note(agentId,async()=>{
     const state=await controller.store.read();
     const fromId=before?await controller.accountOf(paseo,agentId,binding.provider,before):null;
+    if(fromId===to)return null;
     const label=labelOf(state,to);
     return label?{kind:"switched",from:labelOf(state,fromId),to:label,reason:null,...paidOf(state,to)}:null;
    });
