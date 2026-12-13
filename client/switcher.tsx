@@ -2,7 +2,7 @@ import { useAgent, usePaseo, useRpc, type PluginHostProps } from "@getpaseo/plug
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { Pressable, Text, View } from "react-native";
-import { applySwitch, cliName, missingCli, prepareSwitch, refreshUsage, setIntegration } from "../shared/contracts";
+import { applySwitch, checkLogin, cliName, missingCli, prepareSwitch, refreshUsage, setIntegration } from "../shared/contracts";
 import { body, Button, heading, InlineAction, muted, Notice, QuotaSummary, row, StatusDot, tabular } from "./components";
 import { useAccountsData, useAction, useNow } from "./data";
 import { currentAccount, currentAccountName, errorMessage, agentModel, idleForSwitch, isKey, PAID_TAG, providerName, supportedProvider, switcherCandidates, switcherDetail, switchRisk } from "./format";
@@ -23,6 +23,7 @@ export function AgentSwitcher({ theme, host, agentId, onChanged, openAccounts, c
     cache.setQueryData(agentKey, update.kind === "upsert" ? update.agent : null);
   }), [agent, cache, agentKey]);
   const { accounts, usage } = useAccountsData(host.id);
+  const check = useRpc(checkLogin);
   const prepare = useRpc(prepareSwitch);
   const integration = useRpc(setIntegration);
   const apply = useRpc(applySwitch);
@@ -84,14 +85,23 @@ export function AgentSwitcher({ theme, host, agentId, onChanged, openAccounts, c
         const actual = current?.id === account.id;
         const prepared = pending?.id === account.id;
         const available = accountAvailable(account);
-        const blocked = disabled || actual || !available;
+        const recheck = !available && !isKey(account) && !account.login;
+        const restart = actual && account.canRestart && available;
+        const blocked = disabled || (!recheck && !restart && (actual || !available));
         const detail = switcherDetail(account, usage.data?.accounts.find((item) => item.accountId === account.id), available, now);
-        return <Pressable key={account.id} accessibilityRole="button" accessibilityLabel={`Prepare account ${account.label}`}
+        return <Pressable key={account.id} accessibilityRole="button" accessibilityLabel={recheck ? `Check sign-in for ${account.label}` : `Prepare account ${account.label}`}
           accessibilityState={{ disabled: blocked, selected: prepared }} disabled={blocked}
-          onPress={() => action.run(() => prepare({ agentId, accountId: account.id }))}
+          onPress={() => action.run(async () => {
+            if (recheck) {
+              const checked = await check({ accountId: account.id });
+              if (!accountAvailable(checked)) { leave(); return; }
+              return;
+            }
+            await prepare({ agentId, accountId: account.id });
+          })}
           style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, borderWidth: 1,
             borderColor: prepared ? theme.colors.accent : theme.colors.border,
-            backgroundColor: prepared ? theme.colors.surface2 : theme.colors.surface1, opacity: pressed ? 0.7 : !available ? 0.6 : 1 })}>
+            backgroundColor: prepared ? theme.colors.surface2 : theme.colors.surface1, opacity: pressed ? 0.7 : blocked && !available ? 0.6 : 1 })}>
           <View style={{ width: 14, height: 14, borderRadius: 7, borderWidth: 1.5, alignItems: "center", justifyContent: "center",
             borderColor: prepared || actual ? theme.colors.accent : theme.colors.foregroundMuted }}>
             {prepared || actual ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: theme.colors.accent, opacity: actual && !prepared ? 0.45 : 1 }} /> : null}
@@ -100,7 +110,7 @@ export function AgentSwitcher({ theme, host, agentId, onChanged, openAccounts, c
             <Text numberOfLines={1} style={{ ...body(theme), fontWeight: "600" }}>{account.label}</Text>
             <Text numberOfLines={1} style={{ ...muted(theme), ...tabular }}>{detail}</Text>
           </View>
-          {actual ? <Text style={muted(theme)}>current</Text> : prepared ? <Text style={{ ...muted(theme), color: theme.colors.foreground, fontWeight: "600" }}>pending</Text> : null}
+          {recheck ? <Text style={body(theme)}>Check sign-in</Text> : restart ? <Text style={body(theme)}>current · restart</Text> : actual ? <Text style={muted(theme)}>current</Text> : prepared ? <Text style={{ ...muted(theme), color: theme.colors.foreground, fontWeight: "600" }}>pending</Text> : null}
         </Pressable>;
       })}
     </View> : null}
@@ -113,10 +123,10 @@ export function AgentSwitcher({ theme, host, agentId, onChanged, openAccounts, c
           cache.setQueryData(agentKey, latest ?? null);
           if (!idleForSwitch(latest)) throw new Error("The agent is now busy. Wait for the turn to finish, then apply your selection again.");
           await apply({ agentId, accountId: pending.id });
-        })}>{switching || action.isPending ? "Please wait…" : `Apply “${pending.label}”`}</Button>
+        })}>{switching || action.isPending ? "Please wait…" : pending.id === current?.id ? "Restart on this account" : `Apply “${pending.label}”`}</Button>
         <Button theme={theme} variant="ghost" disabled={action.isPending || switching} onPress={() => action.run(() => prepare({ agentId, accountId: null }))}>Cancel selection</Button>
       </View>
-      <Text style={muted(theme)}>{pending.login ? "Finish signing in to this account first." : idle ? "The agent session will restart with this account and keep its history." : "Wait for the response and permission requests to finish, then apply."}</Text>
+      <Text style={muted(theme)}>{pending.login ? "Finish signing in to this account first." : !accountAvailable(pending) ? "Check this account in Accounts before applying it." : idle ? "The agent session will restart with this account and keep its history." : "Wait for the response and permission requests to finish, then apply."}</Text>
     </View> : null}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
       <StatusDot theme={theme} tone={agentState.tone} />

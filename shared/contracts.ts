@@ -8,7 +8,8 @@ export const missingCli = (provider: Provider): string => `${cliName[provider]} 
 export const LoginModeSchema = z.enum(["device", "browser"]);
 export const LoginSessionSchema = z.object({
   id: z.string(), accountId: z.string(), provider: ProviderSchema, mode: LoginModeSchema,
-  status: z.enum(["starting", "waiting", "verifying", "complete", "error"]),
+  status: z.enum(["starting", "waiting", "verifying", "confirm", "complete", "error"]),
+  confirmation: z.object({ id: z.string().uuid(), email: z.string(), organization: z.string(), chats: z.number().int().nonnegative() }).optional(),
   authorizationUrl: z.string().nullable(), userCode: z.string().nullable(),
   canSubmitCode: z.boolean(), error: z.string().nullable(), expiresAt: z.string().nullable(),
 });
@@ -18,6 +19,8 @@ export type AccountKind = z.infer<typeof AccountKindSchema>;
 export const AccountSchema = z.object({
   id: z.string(), provider: ProviderSchema, label: z.string(),
   kind: AccountKindSchema.default("subscription"),
+  canRestart: z.boolean().optional(),
+  boundSignIn: z.enum(["verify", "confirm", "separate"]).optional(),
   keyHint: z.string().nullable().optional(),
   source: z.enum(["managed", "system"]), email: z.string().nullable(),
   plan: z.string().nullable(), authStatus: z.enum(["ready", "needs_auth", "unknown", "error"]),
@@ -80,6 +83,7 @@ export const setAutoFailover = defineRpc({ name: "accounts.auto-failover", input
 export const setKeyFallback = defineRpc({ name: "accounts.key-fallback", input: z.object({ provider: ProviderSchema, enabled: z.boolean() }), output: Empty });
 export const startLogin = defineRpc({ name: "auth.start", input: AccountId.extend({ mode: LoginModeSchema.optional() }), output: LoginSessionSchema });
 export const getLoginStatus = defineRpc({ name: "auth.status", input: AccountId.extend({ sessionId: z.string().min(1) }), output: LoginSessionSchema });
+export const confirmLogin = defineRpc({ name: "auth.confirm", input: AccountId.extend({ sessionId: z.string().min(1), confirmationId: z.string().uuid() }), output: LoginSessionSchema });
 export const submitLoginCode = defineRpc({ name: "auth.submit-code", input: AccountId.extend({ sessionId: z.string().min(1), code: z.string().trim().min(1).max(2048) }), output: LoginSessionSchema });
 export const checkLogin = defineRpc({ name: "auth.check", input: AccountId, output: AccountSchema });
 export const cancelLogin = defineRpc({ name: "auth.cancel", input: AccountId.extend({ sessionId: z.string().min(1).optional() }), output: AccountSchema });

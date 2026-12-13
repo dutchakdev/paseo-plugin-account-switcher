@@ -3,7 +3,7 @@ import { copyText, Modal, TextInput } from "@getpaseo/plugin/client/react-native
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { cancelLogin, getLoginStatus, submitLoginCode } from "../shared/contracts";
+import { cancelLogin, confirmLogin, getLoginStatus, submitLoginCode } from "../shared/contracts";
 import { body, Button, Disclosure, muted, Notice, row, tabular } from "./components";
 import { accountsKey, usageKey, useAccountsData, useAction } from "./data";
 import { errorMessage, providerName } from "./format";
@@ -17,6 +17,7 @@ export function SignInDialog({ target, theme, host, onChanged, onClose }: Plugin
   target: SignInTarget; onChanged(): void; onClose(): void;
 }) {
   const read = useRpc(getLoginStatus);
+  const confirm = useRpc(confirmLogin);
   const submit = useRpc(submitLoginCode);
   const cancel = useRpc(cancelLogin);
   const cache = useQueryClient();
@@ -30,6 +31,7 @@ export function SignInDialog({ target, theme, host, onChanged, onClose }: Plugin
   const autoOpened = useRef(false);
   const copyFirst = prefersCopiedLink();
   const current = session.data;
+  const confirmation = current?.status === "confirm" ? current.confirmation : undefined;
   const finished = current?.status === "complete" || current?.status === "error";
   const canCancel = canCancelSignIn(current?.status, accounts.data?.accounts.find(account => account.id === target.account.id), target.sessionId);
   useEffect(() => {
@@ -64,7 +66,17 @@ export function SignInDialog({ target, theme, host, onChanged, onClose }: Plugin
       {current?.status === "waiting" ? <Text style={body(theme)}>{copyFirst ? "Copy the link and open it in your browser." : "Continue in your browser. If it did not open, use the link below."}</Text> : null}
       {current?.provider === "codex" && current.mode === "browser" && !finished ? <Notice theme={theme}>Using another device? Cancel and choose Device code.</Notice> : null}
       {current?.status === "verifying" ? <Text style={body(theme)}>Checking sign-in…</Text> : null}
-      {current?.status === "complete" ? <Notice theme={theme} tone="success">Signed in. Your limits will refresh automatically.</Notice> : null}
+      {confirmation ? <View style={{ gap: 8 }}>
+        <Notice theme={theme} tone="warning">This profile predates identity checks. Paseo cannot verify the previous user. Confirm only if this is the account you want to use for the linked chats, including archived chats.</Notice>
+        <Text selectable style={body(theme)}>{confirmation.email}</Text>
+        <Text selectable style={muted(theme)}>Claude organization ID · {confirmation.organization}</Text>
+        <Text style={muted(theme)}>Linked chats · {confirmation.chats}. Running sessions use the new sign-in on their next start.</Text>
+        <Button theme={theme} variant="primary" disabled={action.isPending || Boolean(session.error)} onPress={() => action.run(async () => {
+          await submitSignInCode(cache, target, () => confirm({accountId: target.account.id, sessionId: target.sessionId, confirmationId: confirmation.id}));
+          setNotice(null);
+        })}>Confirm account for these chats</Button>
+      </View> : null}
+      {current?.status === "complete" ? <Notice theme={theme} tone="success">Signed in. Your limits will refresh automatically.{target.account.boundSignIn ? " For a running chat, select its current account and choose Restart on this account." : ""}</Notice> : null}
       {current?.authorizationUrl && !finished ? <View style={{ gap: 8 }}>
         <View style={row}>
           {!copyFirst ? <Button theme={theme} variant="primary" disabled={action.isPending || Boolean(session.error)} onPress={() => linkAction("open")}>Open browser</Button> : null}
@@ -96,7 +108,7 @@ export function SignInDialog({ target, theme, host, onChanged, onClose }: Plugin
       </View> : null}
       {linkError ? <Notice theme={theme} tone="danger">{linkError}</Notice> : null}
       {action.error ? <Notice theme={theme} tone="danger">{errorMessage(action.error)}</Notice> : null}
-      {notice ? <Notice theme={theme}>{notice}</Notice> : null}
+      {notice && !confirmation ? <Notice theme={theme}>{notice}</Notice> : null}
       <View style={row}>
         <Button theme={theme} variant="ghost" onPress={onClose}>{finished ? "Done" : "Close"}</Button>
         {canCancel ? <Button theme={theme} disabled={action.isPending} onPress={() => action.run(async () => {

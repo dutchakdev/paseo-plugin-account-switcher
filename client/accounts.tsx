@@ -1,4 +1,5 @@
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { Modal } from "@getpaseo/plugin/client/react-native";
 import { useState } from "react";
 import { SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { AccountCard, type SignInActions } from "./account-card";
@@ -24,12 +25,12 @@ function listed(account: Account, state: AccountState): boolean {
   return state.providers[account.provider].available || account.source === "managed";
 }
 
-function AddAccountForm({ theme, host, onChanged, initialProvider, options, onClose, onStarted }: AccountsProps & Pick<SignInActions, "onStarted"> & { initialProvider: Provider; options: readonly ProviderOption[]; onClose(): void }) {
+function AddAccountForm({ theme, host, onChanged, initialProvider, initialLabel = "", options, onClose, onStarted }: AccountsProps & Pick<SignInActions, "onStarted"> & { initialProvider: Provider; initialLabel?: string; options: readonly ProviderOption[]; onClose(): void }) {
   const add = useRpc(addAccount);
   const login = useRpc(startLogin);
   const action = useAction(host.id, onChanged);
   const [provider, setProvider] = useState<Provider>(initialProvider);
-  const [label, setLabel] = useState("");
+  const [label, setLabel] = useState(initialLabel);
   const [mode, setMode] = useState<LoginMode>("device");
   // The account created by a failed first attempt; later submits only reopen its login.
   const [created, setCreated] = useState<Account | null>(null);
@@ -78,9 +79,11 @@ export function AccountsSurface(props: AccountsProps) {
   const action = useAction(host.id, onChanged);
   const now = useNow();
   const [adding, setAdding] = useState<Provider | null>(null);
+  const [separate, setSeparate] = useState<{ account: Account; hostId: string } | null>(null);
   const [addingKey, setAddingKey] = useState<Provider | null>(null);
   const [signIn, setSignIn] = useState<SignInTarget | null>(null);
   const visibleSignIn = visibleSignInTarget(signIn, host.id);
+  const onSeparate = (account: Account) => setSeparate({account, hostId: host.id});
   const onStarted = (account: Account, session: LoginSession) => setSignIn({ account, hostId: host.id, sessionId: session.id, initial: session, autoOpen: true });
   const onResume = (account: Account, sessionId: string) => setSignIn({ account, hostId: host.id, sessionId, autoOpen: false });
   const state = accounts.data;
@@ -118,7 +121,7 @@ export function AccountsSurface(props: AccountsProps) {
             <View style={{ flex: 1, minWidth: 200 }}><Notice theme={theme} tone="warning">Account switching is off for {cliName[provider]}: its agents use the system CLI.</Notice></View>
             <Button theme={theme} disabled={action.isPending} onPress={enableIntegration}>Enable</Button>
           </View> : null}
-        {subscriptions.map((account) => <AccountCard key={account.id} {...props} account={account} state={state} snapshot={usage.data?.accounts.find((item) => item.accountId === account.id)} checksOff={checksOff} now={now} onStarted={onStarted} onResume={onResume} />)}
+        {subscriptions.map((account) => <AccountCard key={account.id} {...props} account={account} state={state} snapshot={usage.data?.accounts.find((item) => item.accountId === account.id)} checksOff={checksOff} now={now} onStarted={onStarted} onResume={onResume} onSeparate={onSeparate} />)}
         {!subscriptions.length && status.available ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Text style={muted(theme)}>No accounts.</Text>
           <InlineAction theme={theme} onPress={() => setAdding(provider)}>Add</InlineAction>
@@ -128,7 +131,7 @@ export function AccountsSurface(props: AccountsProps) {
             <Text style={muted(theme)}>API keys</Text>
             {status.available ? <InlineAction theme={theme} disabled={action.isPending} onPress={() => setAddingKey(addingKey === provider ? null : provider)}>{addingKey === provider ? "Close" : "Add API key"}</InlineAction> : null}
           </View>
-          {keys.map((account) => <AccountCard key={account.id} {...props} account={account} state={state} snapshot={undefined} checksOff={checksOff} now={now} onStarted={onStarted} onResume={onResume} />)}
+          {keys.map((account) => <AccountCard key={account.id} {...props} account={account} state={state} snapshot={undefined} checksOff={checksOff} now={now} onStarted={onStarted} onResume={onResume} onSeparate={onSeparate} />)}
           {addingKey === provider && status.available ? <AddKeyForm provider={provider} theme={theme} host={host} onChanged={onChanged} onClose={() => setAddingKey(null)} /> : null}
         </View> : null}
         {subscriptions.length > 1 || keys.length > 0 ? <SettingsCard>
@@ -151,5 +154,13 @@ export function AccountsSurface(props: AccountsProps) {
       </SettingsSection>;
     }) : null}
     {state ? <Text style={muted(theme)}>Limits update every minute here and every 5 minutes in the background.</Text> : null}
-  </ScrollView>{visibleSignIn ? <SignInDialog key={visibleSignIn.sessionId} {...props} target={visibleSignIn} onClose={() => setSignIn(current => closeSignInTarget(current, visibleSignIn, host.id))} /> : null}</>;
+  </ScrollView>
+  {separate?.hostId === host.id ? <Modal title="Add separate account" open onOpenChange={open => { if (!open) setSeparate(null); }}>
+    <Modal.Content>
+      <Text style={muted(theme)}>After sign-in, choose the new account in each chat and select Apply. Existing chats and defaults stay on their current accounts.</Text>
+      <AddAccountForm key={separate.account.id} {...props} initialProvider={separate.account.provider} initialLabel={separate.account.label.slice(0, 74) + " (new)"}
+        options={installed} onStarted={onStarted} onClose={() => setSeparate(null)} />
+    </Modal.Content>
+  </Modal> : null}
+  {visibleSignIn ? <SignInDialog key={visibleSignIn.sessionId} {...props} target={visibleSignIn} onClose={() => setSignIn(current => closeSignInTarget(current, visibleSignIn, host.id))} /> : null}</>;
 }

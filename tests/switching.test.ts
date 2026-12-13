@@ -631,3 +631,19 @@ describe("API key fallback and returnTo bookkeeping",()=>{
   expect(await binding("agent-refused")).toBeUndefined();
  });
 });
+
+it("allows a recovered account to restart on itself only after explicit apply and idle",async()=>{
+ const f=await fixture();
+ f.setBusy(false);
+ await f.service.prepare("agent-1",f.target.id);
+ await f.service.apply("agent-1");
+ expect((await f.service.prepare("agent-1",f.target.id)).pendingAccountId).toBeNull();
+ await f.store.change(r=>{r.accounts.find(a=>a.id===f.target.id)!.profileRevision="00000000-0000-4000-8000-000000000001";});
+ f.setBusy(true);
+ expect((await f.service.prepare("agent-1",f.target.id)).pendingAccountId).toBe(f.target.id);
+ await expect(f.service.apply("agent-1",f.target.id)).rejects.toThrow(/response/);
+ expect(f.reloads()).toBe(1);
+ f.setBusy(false);
+ expect(await f.service.apply("agent-1",f.target.id)).toMatchObject({currentAccountId:f.target.id,pendingAccountId:null});
+ expect(f.reloads()).toBe(2);
+});

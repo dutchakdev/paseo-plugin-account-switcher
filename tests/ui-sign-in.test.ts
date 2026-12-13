@@ -15,7 +15,7 @@ describe("browser and clipboard sign-in actions", () => {
     expect(action).toHaveBeenCalledExactlyOnceWith(session.authorizationUrl);
   });
 
-  it.each(["starting", "complete", "error"] as const)("does not reuse a link from a %s session", async status => {
+  it.each(["starting", "confirm", "complete", "error"] as const)("does not reuse a link from a %s session", async status => {
     const action = vi.fn(async () => {});
     await expect(performLoginLinkAction({ ...session, status }, action)).rejects.toThrow("no longer available");
     expect(action).not.toHaveBeenCalled();
