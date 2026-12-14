@@ -104,8 +104,8 @@ async function start() {
   controllers.push(controller);
   await controller.ready;
   await controller.store.change(r => {
-    r.available = { claude: true, codex: true };
-    r.commands = { claude: ["fixture-claude"], codex: ["fixture-codex"] };
+    r.available = { claude: true, codex: true, cursor: false };
+    r.commands = { claude: ["fixture-claude"], codex: ["fixture-codex"], cursor: null };
   });
   return { controller, root, dir };
 }

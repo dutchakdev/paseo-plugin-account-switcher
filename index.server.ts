@@ -104,7 +104,7 @@ export default function contribute(server:PluginServerContext){
    await appendFailoverRow(paseo,agentId,{...row,state:"switching",error:null});
    try{
     await controller.ensureRuntime(paseo);
-    if(done==="auto"&&row.toPaid&&provider){
+    if(done==="auto"&&row.toPaid&&provider&&provider!=="cursor"){
      const current=await controller.store.read();
      if(!(keysAllowed(current,provider)&&current.autoFailover[provider])){
       await appendFailoverRow(paseo,agentId,{...row,state:"failed",error:"Continue on an API key is off."});
@@ -198,8 +198,8 @@ export default function contribute(server:PluginServerContext){
   if(importAccount!==undefined&&!importAccount.trim())throw new SwitchRefusal("Name an account in the account-switcher.account import label.");
   const requested=(importing?importAccount:account)?.trim()||null;
   const selecting=creating||importAccount!==undefined;
-  if(selecting&&requested&&request.provider!=="claude"&&request.provider!=="codex")throw new SwitchRefusal(`Account Switcher manages only Claude Code and Codex accounts, so the ${request.provider} agent cannot start on ${requested}.`);
-  if(selecting&&(request.provider==="claude"||request.provider==="codex")){await controller.ensureRuntime(paseo);const bound=await controller.switcher(paseo).bindNewAgent(request.agentId,request.provider,model||null,creating&&picked?{id:picked}:requested);
+  if(selecting&&requested&&request.provider!=="claude"&&request.provider!=="codex"&&request.provider!=="cursor")throw new SwitchRefusal(`Account Switcher manages only Claude Code, Codex and Cursor accounts, so the ${request.provider} agent cannot start on ${requested}.`);
+  if(selecting&&(request.provider==="claude"||request.provider==="codex"||request.provider==="cursor")){await controller.ensureRuntime(paseo);const bound=await controller.switcher(paseo).bindNewAgent(request.agentId,request.provider,model||null,creating&&picked?{id:picked}:requested);
    if(importing&&requested&&!bound)throw new SwitchRefusal("This imported session already has an account binding. Switch it from the composer.");
    const reason=bound?.reason;
    if(bound&&reason){
@@ -211,7 +211,9 @@ export default function contribute(server:PluginServerContext){
   }
   // Paseo resolves an agent's login, and so its usage, from this session's environment. The launcher applies the profile to the CLI itself; this only lets Paseo see the same one.
   // The registry is read after any binding above, so a new agent already has its profile. A failed read costs only that hint.
-  const profile=await controller.store.read().then(state=>profileEnv(state,request.agentId,request.provider),error=>{console.error(`Could not name the account profile for agent ${request.agentId}: ${error instanceof Error?error.message:String(error)}`);return{};});
+  const profile:Record<string,string>=await controller.store.read().then(state=>profileEnv(state,request.agentId,request.provider),error=>{console.error(`Could not name the account profile for agent ${request.agentId}: ${error instanceof Error?error.message:String(error)}`);return{};});
+  // Paseo needs a profile hint for usage; restore the agent's own environment before starting Cursor.
+  if(request.provider==="cursor"&&Object.keys(profile).length)profile.PASEO_CURSOR_ORIGINAL_ENV=JSON.stringify({XDG_CONFIG_HOME:env.XDG_CONFIG_HOME,AGENT_CLI_CREDENTIAL_STORE:env.AGENT_CLI_CREDENTIAL_STORE});
   // The model hint must not reach the provider CLI.
   return {...request,env:{...env,...profile}};
  });

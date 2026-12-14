@@ -1,14 +1,14 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { addApiKey, replaceApiKey, type Account, type Provider } from "../shared/contracts";
+import { addApiKey, replaceApiKey, type Account, type ApiKeyProvider } from "../shared/contracts";
 import { Button, Field, InlineAction, muted, Notice, row, type ThemeProps } from "./components";
 import { useAction } from "./data";
 import { errorMessage, SPEND_LIMITS, spendLimitSentence } from "./format";
 import { openExternal } from "./web";
 
 export type AddKeyFormProps = ThemeProps & {
-  provider: Provider;
+  provider: ApiKeyProvider;
   host: { id: string };
   onClose(): void;
   onAdded?(account: Account): void;
@@ -16,7 +16,7 @@ export type AddKeyFormProps = ThemeProps & {
 };
 
 export type ReplaceKeyFormProps = ThemeProps & {
-  account: Account;
+  account: Account & { provider: ApiKeyProvider };
   host: { id: string };
   onClose(): void;
   onChanged?(): void;

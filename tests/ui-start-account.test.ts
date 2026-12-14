@@ -11,11 +11,13 @@ const state: AccountState = {
     { ...ready, id: "two", label: "Key", kind: "apiKey" },
     { ...ready, id: "three", label: "Pending", authStatus: "needs_auth" },
     { ...ready, id: "four", label: "Team", provider: "claude" },
+    { ...ready, id: "five", label: "Cursor Work", provider: "cursor" },
+    { ...ready, id: "six", label: "Cursor Personal", provider: "cursor" },
   ],
-  defaults: { claude: null, codex: "one" }, bindings: [],
+  defaults: { claude: null, codex: "one", cursor: "five" }, bindings: [],
   fallback: { claude: true, codex: true }, autoFailover: { claude: false, codex: false },
   keyFallback: { claude: false, codex: false }, integration: { enabled: true, error: null },
-  providers: { claude: { available: true, integrated: false }, codex: { available: true, integrated: true } },
+  providers: { claude: { available: true, integrated: false }, codex: { available: true, integrated: true }, cursor: { available: true, integrated: true } },
 };
 
 describe("draft account options", () => {
@@ -24,6 +26,7 @@ describe("draft account options", () => {
     expect(choices.map(option => option.value)).toEqual(["", "one", "two"]);
     expect(choices[2].label).toContain("paid per token");
     expect(startOptions(state, "claude", "")).toHaveLength(1);
+    expect(startOptions(state, "cursor", "").map(option => option.value)).toEqual(["", "five", "six"]);
   });
   it("respects Always use the default and keeps a stale choice visible for reset", () => {
     const locked = { ...state, fallback: { ...state.fallback, codex: false } };

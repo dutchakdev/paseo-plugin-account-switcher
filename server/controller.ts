@@ -5,7 +5,7 @@ import { join, dirname, resolve } from "node:path";
 import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { PaseoApi } from "./paseo-api";
-import { AccountSchema, missingCli, type Account, type LoginSession, type Provider, type UsageSnapshot } from "../shared/contracts";
+import { AccountSchema, missingCli, type Account, type ApiKeyProvider, type LoginSession, type Provider, type UsageSnapshot } from "../shared/contracts";
 import { AccountStore, accountFrom, boundAccount, needsLinkConfirmation, profileInUse, type Registry, type StoredAccount, type StoredBinding } from "./store";
 import { createRevision, discardRevision, profileHome, revisionProfile, validProfile } from "./profile-home";
 import { buildAccountEnv, prepareProfile } from "./profiles";
@@ -68,7 +68,7 @@ export class AccountController {
   this.store=new AccountStore(root);
   this.keyDependencies={check:keyDependencies.check??checkApiKey,writeCodexKey:keyDependencies.writeCodexKey??writeCodexKey};
   this.logins=new LoginSessions({...loginDependencies,finish:(id,token,successful)=>this.completeBackgroundLogin(id,token,successful)});
-  this.ready=this.store.initialize({claude:resolve(process.env.CLAUDE_CONFIG_DIR||join(homedir(),".claude")),codex:resolve(process.env.CODEX_HOME||join(homedir(),".codex"))}).then(async()=>{
+  this.ready=this.store.initialize({claude:resolve(process.env.CLAUDE_CONFIG_DIR||join(homedir(),".claude")),codex:resolve(process.env.CODEX_HOME||join(homedir(),".codex")),cursor:resolve(process.env.XDG_CONFIG_HOME||join(homedir(),".config"))}).then(async()=>{
    await writeLaunchers(this.store);
    // A crash during reload must not leave an unconfirmed account marked applied.
    await this.store.change(state=>{for(const b of state.bindings){if(b.status==="switching"){b.currentAccountId=null;b.launchToken=null;b.status="error";b.error="The account switch was interrupted. Account not confirmed; apply the account again.";}}});
@@ -167,7 +167,7 @@ export class AccountController {
  }
  async setDefault(provider:Provider,id:string|null){
   await this.ready;
-  if(id===null){await this.store.change(r=>{r.defaults[provider]=null;r.keyFallback[provider]=false;});return;}
+  if(id===null){await this.store.change(r=>{r.defaults[provider]=null;if(provider!=="cursor")r.keyFallback[provider]=false;});return;}
   const before=await this.store.read(),account=accountFrom(before,id);
   if(account.kind==="apiKey")throw new Error("An API key cannot be the default.");
   if(account.provider!==provider)throw new Error("The account belongs to another provider.");
@@ -186,7 +186,7 @@ export class AccountController {
    if(account.kind==="apiKey"){
     return this.serializeKeyOp(async()=>{
      const currentState=await this.store.read(),latest=accountFrom(currentState,id);
-     if(latest.kind!=="apiKey")return latest;
+     if(latest.kind!=="apiKey"||latest.provider==="cursor")return latest;
      if(!currentState.available[latest.provider])throw new Error(missingCli(latest.provider));
      const raw=latest.provider==="claude"?await readKeyFile(this.store.root,latest.id):await readCodexKey(latest.home);
      const key=raw?.trim()||null;
@@ -260,7 +260,7 @@ export class AccountController {
  private toQuotaAccount(account:StoredAccount,state:Registry):QuotaAccount {
    const env=accountEnvironment(account,state);
    const credentialHome=account.provider==="claude"?(env.CLAUDE_SECURESTORAGE_CONFIG_DIR??env.CLAUDE_CONFIG_DIR)||join(env.HOME||homedir(),".claude"):account.home;
-   const quota:QuotaAccount={id:account.id,provider:account.provider,home:credentialHome,identityKey:account.identityKey,generation:account.generation,command:accountCommand(state,account.provider),env,requireIdentityVerification:account.identityKey!==null};
+   const quota:QuotaAccount={id:account.id,provider:account.provider,source:account.source,home:credentialHome,identityKey:account.identityKey,generation:account.generation,command:accountCommand(state,account.provider),env,requireIdentityVerification:account.identityKey!==null};
    quota.credentialVersion=this.credentialVersions.get(account.id);
    const proof=this.credentialProofs.get(account.id);
    if(account.authStatus==="ready"&&proof?.identityKey===account.identityKey&&proof?.generation===account.generation)quota.identityCredentialVersion=proof.version;
@@ -273,17 +273,17 @@ export class AccountController {
   try{const state=await this.store.read();await prepareProfile({provider,home:account.home,sourceHome:state.sourceHomes[provider],sourceEnvironment:state.sourceEnvironment[provider]});return AccountSchema.parse(account);}
   catch(error){await this.store.remove(account.id,async()=>{await rm(dirname(account.home),{recursive:true,force:true});});throw error;}
  }
- private async verifyApiKey(provider:Provider,key:string):Promise<string[]>{
+ private async verifyApiKey(provider:ApiKeyProvider,key:string):Promise<string[]>{
   const result=await this.keyDependencies.check(provider,key);
   if(result.status==="rejected")throw new Error("The key was rejected.");
   if(result.status==="unverified")throw new Error("Could not verify the key; try again.");
   return result.models;
  }
- private async storeApiKey(provider:Provider,account:StoredAccount,state:Registry,key:string):Promise<void>{
+ private async storeApiKey(provider:ApiKeyProvider,account:StoredAccount,state:Registry,key:string):Promise<void>{
   if(provider==="claude")await writeKeyFile(this.store.root,account.id,key);
   else await this.keyDependencies.writeCodexKey(accountCommand(state,"codex"),buildAccountEnv("codex",account.home,process.env),key);
  }
- async addKey(provider:Provider,label:string,key:string):Promise<Account>{
+ async addKey(provider:ApiKeyProvider,label:string,key:string):Promise<Account>{
   await this.ready;
   const trimmed=key.trim();
   if(!(await this.store.read()).available[provider])throw new Error(missingCli(provider));
@@ -329,13 +329,13 @@ export class AccountController {
   await this.ready;
   const trimmed=key.trim();
   const initial=await this.store.read(),account=accountFrom(initial,id);
-  if(account.kind!=="apiKey")throw new Error("Only an API key can be replaced.");
+  if(account.kind!=="apiKey"||account.provider==="cursor")throw new Error("Only an API key can be replaced.");
   if(!initial.available[account.provider])throw new Error(missingCli(account.provider));
   const models=await this.verifyApiKey(account.provider,trimmed);
   const identity=keyIdentity(trimmed);
   return this.serializeKeyOp(async()=>{
    const state=await this.store.read(),current=accountFrom(state,id);
-   if(current.kind!=="apiKey")throw new Error("Only an API key can be replaced.");
+   if(current.kind!=="apiKey"||current.provider==="cursor")throw new Error("Only an API key can be replaced.");
    if(!state.available[current.provider])throw new Error(missingCli(current.provider));
    const duplicate=state.accounts.find(a=>a.id!==id&&a.provider===current.provider&&a.identityKey===identity);
    if(duplicate)throw new Error(`This key is already added as ${duplicate.label}.`);
@@ -372,7 +372,7 @@ export class AccountController {
    }
   });
  }
- async setKeyFallback(provider:Provider,enabled:boolean):Promise<void>{
+ async setKeyFallback(provider:ApiKeyProvider,enabled:boolean):Promise<void>{
   await this.ready;
   await this.store.change(r=>{r.keyFallback[provider]=enabled;});
  }
@@ -421,7 +421,7 @@ export class AccountController {
      if(!staged&&profileInUse(state,id))throw new LoginRefusal("The account is now in use. Open Accounts and try again.");
      current.stagedRevision=staged?.profileRevision;
      current.loginToken=token;
-     current.login={sessionId:token,mode:account.provider==="claude"?"browser":mode};
+     current.login={sessionId:token,mode:account.provider!=="codex"?"browser":mode};
     });
     reserved=true;
     this.usage.invalidate(id);
