@@ -1,3 +1,4 @@
+import * as limits from "../server/turn-limit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsageSnapshot } from "../shared/contracts";
 import { noteText } from "../shared/timeline";
@@ -412,6 +413,19 @@ describe("a turn that fails on a used-up account", () => {
     expect(rows(appended).map(item => item.data)).toEqual([{ rowId, state: "offered", from: "Claude Work", fromId: "claude-work", to: "Claude Second", toId: "claude-second", resetsAt, error: null }]);
     expect(controller.apply).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
+  });
+  it.each([[true,100,1],[false,100,0],[true,40,0]] as const)("checks an 88%% cache only on verified limits, current=%s refreshed=%s", async (current,used,count) => {
+    onClaude();
+    cached(reading("claude-work",88,"claude"));
+    readings(reading("claude-work",used,"claude"),reading("claude-second",10,"claude"));
+    const { on }=startAll(), { appended,paseo,sent }=paseoRecorder();
+    const spy=vi.spyOn(limits,"verifiedLimit").mockResolvedValue(async()=>current);
+    try {
+      await on.get("agent.turn_ended")!(claudeCompleted(),{paseo});
+      expect(controller.refresh).toHaveBeenCalledWith("claude-work");
+      expect(rows(appended)).toHaveLength(count);
+      expect(sent).toEqual([]);
+    } finally { spy.mockRestore(); }
   });
   it("leaves an ordinary completed Claude turn alone without a provider request", async () => {
     onClaude();
@@ -949,5 +963,39 @@ describe("API key failover and return", () => {
     await vi.waitFor(() => expect(appended).toHaveLength(1));
     expect(sent).toEqual([]);
     await cleanup();
+  });
+});
+
+describe("a draft's starting account", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const selection = { hostId: "here", provider: "codex", id: "second" };
+  const draft = (choice = selection) => ({ config: { provider: "codex", cwd: "/work" },
+    env: { KEEP: "1" }, metadata: { "account-switcher.start": choice, other: 42 } });
+  it("binds by ID on the first launch even before model resolution and consumes the hint", async () => {
+    vi.stubEnv("PASEO_SERVER_ID", "here");
+    const hooks = start();
+    const create = hooks.get("agent.create")!;
+    const open = hooks.get("agent.session_open")!;
+    const first = await create({ request: draft() }, { paseo: {} });
+    expect(first.metadata).toEqual({ other: 42 });
+    const next = await create({ request: { config: draft().config, env: {} } }, { paseo: {} });
+    expect(next.env).toEqual({});
+    const opened = await open({ request: opening(first.env) }, { paseo: {} });
+    expect(controller.bindNewAgent).toHaveBeenLastCalledWith("agent-1", "codex", null, { id: "second" });
+    expect(opened.env).toEqual({ KEEP: "1", CODEX_HOME: "/profiles/work" });
+  });
+  it("does not reuse a choice on another host or provider", async () => {
+    vi.stubEnv("PASEO_SERVER_ID", "here");
+    const create = start().get("agent.create")!;
+    for (const choice of [{ ...selection, hostId: "there" }, { ...selection, provider: "claude" }]) {
+      const result = await create({ request: draft(choice) }, { paseo: {} });
+      expect(result.env).toEqual({ KEEP: "1" });
+      expect(result.metadata).toEqual({ other: 42 });
+    }
+  });
+  it("refuses conflicting explicit choices", async () => {
+    vi.stubEnv("PASEO_SERVER_ID", "here");
+    const request = { ...draft(), env: { PASEO_ACCOUNT_SWITCHER_ACCOUNT: "Work" } };
+    await expect(start().get("agent.create")!({ request }, { paseo: {} })).rejects.toThrow(/Conflicting/);
   });
 });

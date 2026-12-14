@@ -11,6 +11,7 @@ import { AccountNoteRow } from "./client/note";
 import { supportedProvider } from "./client/format";
 import { createClientRuntime } from "./client/runtime";
 import { openAccounts, registerAccountsScreen } from "./client/screens";
+import { registerStartAccount } from "./client/start-account";
 import { AgentSwitcher } from "./client/switcher";
 
 export default function contribute(client: PluginClientContext) {
@@ -56,5 +57,6 @@ export default function contribute(client: PluginClientContext) {
   // Created once, so the renderer keeps its identity; the RPC is called on the client, which may rely on its receiver.
   const FailoverRowView = createFailoverRow((contract, input) => client.rpc(contract, input));
   const removeFailover = client.addTimelineRenderer({ kind: FAILOVER_KIND, version: FAILOVER_VERSION, schema: FailoverRowSchema, Component: FailoverRowView });
-  return () => { runtime.stop(); removeFailover(); removeNote(); removeSlash(); removeCommand(); removeScreen(); };
+  const removeStart = registerStartAccount(client, runtime);
+  return () => { removeStart(); runtime.stop(); removeFailover(); removeNote(); removeSlash(); removeCommand(); removeScreen(); };
 }

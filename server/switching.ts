@@ -116,7 +116,7 @@ export class SwitchService {
    }
  }
  /** Binds a new agent to the default account, or to the next usable one when provider data shows the default would fail. */
- async bindNewAgent(agentId:string,provider:Provider,model:string|null=null,requested:string|null=null):Promise<{accountId:string;defaultId:string|null;reason:Blocker|"sign-in"|"unverified"|"requested"|"key"|null}|undefined>{
+ async bindNewAgent(agentId:string,provider:Provider,model:string|null=null,requested:string|{id:string}|null=null):Promise<{accountId:string;defaultId:string|null;reason:Blocker|"sign-in"|"unverified"|"requested"|"key"|null}|undefined>{
    const state=await this.deps.store.read();
    if(requested!==null)return this.bindRequested(state,agentId,provider,requested);
    if(!state.integration.enabled||!state.integration.providers.includes(provider)||state.bindings.some(b=>b.agentId===agentId))return;
@@ -161,12 +161,13 @@ export class SwitchService {
  }
  /** An account named when the agent is created is binding: the agent starts there or not at all. Limits do not move it;
   * Always use the default, the official sign-in check and a sign-in in progress refuse it. */
- private async bindRequested(state:Registry,agentId:string,provider:Provider,requested:string):Promise<{accountId:string;defaultId:string|null;reason:"requested"|null}|undefined>{
+ private async bindRequested(state:Registry,agentId:string,provider:Provider,selection:string|{id:string}):Promise<{accountId:string;defaultId:string|null;reason:"requested"|null}|undefined>{
+   const requested=typeof selection==="string"?selection:selection.id;
    const off=()=>new SwitchRefusal(`Account switching is off for ${cliName[provider]}, so the agent cannot start on ${requested}.`);
    if(!state.integration.enabled||!state.integration.providers.includes(provider))throw off();
    if(state.bindings.some(b=>b.agentId===agentId))return;
    // An ID names one account; a name must name exactly one account of the provider.
-   const accounts=state.accounts.filter(a=>a.provider===provider),named=accounts.filter(a=>a.label.trim()===requested);
+   const accounts=state.accounts.filter(a=>a.provider===provider),named=typeof selection==="string"?accounts.filter(a=>a.label.trim()===requested):[];
    const account=accounts.find(a=>a.id===requested)??(named.length===1?named[0]:undefined);
    if(!account)throw new SwitchRefusal(named.length>1?`More than one ${cliName[provider]} account is named ${requested}; name it by its ID instead.`:`No ${cliName[provider]} account is named ${requested}.`);
    // Always use the default promises the default or nothing, so it outranks whoever creates the agent. With no default set it has nothing to keep.

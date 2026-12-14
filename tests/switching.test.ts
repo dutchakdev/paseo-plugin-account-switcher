@@ -632,6 +632,13 @@ describe("API key fallback and returnTo bookkeeping",()=>{
  });
 });
 
+it("never resolves a removed picker ID as someone else's account name", async () => {
+  const { store, service } = await fixture();
+  await store.add("codex", "old-id");
+  await expect(service.bindNewAgent("new", "codex", null, { id: "old-id" })).rejects.toThrow(SwitchRefusal);
+  expect((await store.read()).bindings).toEqual([]);
+});
+
 it("allows a recovered account to restart on itself only after explicit apply and idle",async()=>{
  const f=await fixture();
  f.setBusy(false);
