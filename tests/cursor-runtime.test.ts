@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -44,6 +44,32 @@ it("isolates Cursor accounts and team state while preserving the user's environm
     expect((await run(first,"renamed-worker")).stdout.trim()).toBe("Cursor worker isolation was not confirmed");
     expect(JSON.parse(await readFile(join(shared,"cli-config.json"),"utf8"))).toMatchObject({authInfo:{activeTeamId:303},privacyCache:{privacyMode:0},network:{useHttp1ForAgent:true}});
     expect(await readFile(globalAuth,"utf8")).toBe("system-account");
+  } finally { await rm(root,{recursive:true,force:true}); }
+},30000);
+
+it.each(["XDG_CONFIG_HOME","HOME"])("keeps two profiles and the system login apart when %s is reached through a symlink", async variable => {
+  const root = await mkdtemp(join(tmpdir(), "cursor-alias-"));
+  try {
+    // The configured directory is a symlink; Cursor may name its files through it, through the real path, or relatively.
+    const real = join(root,"real"), alias = join(root,"alias");
+    await Promise.all([mkdir(real,{recursive:true}),mkdir(join(root,"bin"))]);await symlink(real,alias);
+    const home = variable === "HOME" ? alias : join(root,"home"), xdg = variable === "HOME" ? undefined : alias;
+    const realXdg = variable === "HOME" ? join(real,".config") : real, realShared = join(variable === "HOME" ? real : home,".cursor");
+    await Promise.all([mkdir(join(realXdg,"cursor"),{recursive:true}),mkdir(realShared,{recursive:true})]);
+    const systemAuth = join(realXdg,"cursor","auth.json");await writeFile(systemAuth,"system-account");
+    await writeFile(join(realShared,"cli-config.json"),JSON.stringify({authInfo:{activeTeamId:303}}));
+    await writeFile(join(root,"bin","cursor-preload.cjs"),CURSOR_PRELOAD);
+    const base:NodeJS.ProcessEnv = {...process.env,HOME:home,XDG_CONFIG_HOME:xdg};
+    for (const key of ["CURSOR_CONFIG_DIR","AGENT_CLI_CREDENTIAL_STORE","NODE_OPTIONS"]) delete base[key];
+    for (const [name,team] of [["first",101],["second",202]] as const) {
+      const profile = join(root,"accounts",name,"cursor");await mkdir(join(profile,"cursor"),{recursive:true});
+      const result = await exec(process.execPath,[cli,"aliases",String(team)],{env:{...base,...cursorEnvironment(profile,base)}});
+      expect(JSON.parse(result.stdout)).toEqual({account:"aliased+canonical+relative+renamed",team});
+      expect(await readFile(join(profile,"cursor","auth.json"),"utf8")).toBe("aliased+canonical+relative+renamed");
+    }
+    expect(await readFile(systemAuth,"utf8")).toBe("system-account");
+    expect(await readdir(join(realXdg,"cursor"))).toEqual(["auth.json"]);
+    expect(JSON.parse(await readFile(join(realShared,"cli-config.json"),"utf8")).authInfo).toEqual({activeTeamId:303});
   } finally { await rm(root,{recursive:true,force:true}); }
 },30000);
 

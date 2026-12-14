@@ -29,10 +29,19 @@ function confirm(){
  if(marker)fs.writeFileSync(marker,String(process.pid),{mode:0o600});
 }
 const where=file=>{try{return path.resolve(file instanceof URL?url.fileURLToPath(file):Buffer.isBuffer(file)?String(file):file);}catch{}};
+// A symlinked parent gives a directory several names, and a relative path resolves through the real one. Directories
+// are compared by their real paths too, resolving the deepest one that exists, since Cursor creates them on demand.
+const real=dir=>{for(let head=dir,rest=[];;){try{return path.join(fs.realpathSync(head),...rest);}catch{const up=path.dirname(head);if(up===head)return dir;rest.unshift(path.basename(head));head=up;}}};
+const sameDir=(dir,known)=>dir===known||real(dir)===real(known);
+const isConfig=file=>!!file&&path.basename(file)===path.basename(config)&&sameDir(path.dirname(file),path.dirname(config));
 // Node file calls naming Cursor's credential file, or a temporary file beside it, in any path form use the account's
 // file instead. Redirection confirms the launch even if the read then fails: Cursor treats that as signed out.
 function redirect(name,args){
- for(let i=0;i<(/^(rename|copyFile)/.test(name)?2:1);i++){const file=where(args[i]);if(file===auth||file?.startsWith(auth+'.')){args[i]=target+file.slice(auth.length);sawAuth=true;}}
+ const base=path.basename(auth);
+ for(let i=0;i<(/^(rename|copyFile)/.test(name)?2:1);i++){
+  const file=where(args[i]),own=file&&path.basename(file);
+  if((own===base||own?.startsWith(base+'.'))&&sameDir(path.dirname(file),path.dirname(auth))){args[i]=target+own.slice(base.length);sawAuth=true;}
+ }
  confirm();return args;
 }
 const calls=['readFile','writeFile','appendFile','open','rename','copyFile','unlink','rm','truncate','chmod'];
@@ -54,15 +63,16 @@ async function split(value){
 for(const name of [...calls,'mkdir']){
  const original=io[name].bind(io);
  io[name]=async function(...args){
-  if((name==='chmod'||name==='mkdir'&&path.dirname(auth)!==path.dirname(config))&&args[0]===path.dirname(auth))args[0]=path.dirname(target);
+  const dir=(name==='chmod'||name==='mkdir'&&path.dirname(auth)!==path.dirname(config))&&where(args[0]);
+  if(dir&&path.basename(dir)===path.basename(path.dirname(auth))&&sameDir(dir,path.dirname(auth)))args[0]=path.dirname(target);
   else redirect(name,args);
-  if(name==='readFile'&&where(args[0])===config){
+  if(name==='readFile'&&isConfig(where(args[0]))){
    const raw=await original(...args), value=JSON.parse(String(raw)), state=await readJSON(local);
    for(const field of fields)if(Object.hasOwn(state,field))value[field]=state[field];else delete value[field];
    sawConfig=true;confirm();const result=JSON.stringify(value);return Buffer.isBuffer(raw)?Buffer.from(result):result;
   }
-  if(name==='writeFile'&&where(args[0])===config){const value=object(args[1]);if(value){const data=await split(value);args[1]=Buffer.isBuffer(args[1])?Buffer.from(data):data;}}
-  if(name==='rename'&&where(args[1])===config){const value=object(await read(args[0],'utf8').catch(()=>''));if(value)await write(args[0],await split(value));}
+  if(name==='writeFile'&&isConfig(where(args[0]))){const value=object(args[1]);if(value){const data=await split(value);args[1]=Buffer.isBuffer(args[1])?Buffer.from(data):data;}}
+  if(name==='rename'&&isConfig(where(args[1]))){const value=object(await read(args[0],'utf8').catch(()=>''));if(value)await write(args[0],await split(value));}
   return original(...args);
  };
 }

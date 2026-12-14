@@ -33,6 +33,15 @@ async function update(fn) {
     await io.writeFile(auth+'.tmp',fs.readFileSync(auth,'utf8')+'+renamed');await io.rename(auth+'.tmp',auth);
     return console.log(fs.readFileSync(auth,'utf8'));
   }
+  if (args[0] === 'aliases') {
+    // The credential and shared config files named through their real directories, as a CLI that resolved symlinks would.
+    const canonical = path.join(fs.realpathSync(path.dirname(auth)),'auth.json'), canonicalConfig = path.join(fs.realpathSync(shared),'cli-config.json');
+    await io.writeFile(auth,'aliased');fs.appendFileSync(canonical,'+canonical');
+    process.chdir(path.dirname(auth));fs.appendFileSync('auth.json','+relative');
+    await io.writeFile(canonical+'.tmp',fs.readFileSync('auth.json','utf8')+'+renamed');await io.rename(canonical+'.tmp',auth);
+    await io.writeFile(canonicalConfig,JSON.stringify({...settings,authInfo:{activeTeamId:Number(args[1])}}));
+    return console.log(JSON.stringify({account:fs.readFileSync(auth,'utf8'),team:JSON.parse(await io.readFile(config,'utf8')).authInfo?.activeTeamId}));
+  }
   if (args[0] === 'login') {
     await io.mkdir(path.dirname(auth),{recursive:true});
     await io.writeFile(auth,process.env.CURSOR_TEST_LOGIN || 'managed-account');
