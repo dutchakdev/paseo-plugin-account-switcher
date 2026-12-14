@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0 - 2026-12-14
+
+### Added
+
+- Choose a starting account for a Claude or Codex chat on New workspace or in the draft composer on supported Paseo clients. The choice leaves your defaults unchanged.
+
+- Refresh Claude usage after a verified rate-limit interruption even when the cached reading still shows room. Preserve the existing quota and activity checks.
+
 ## 0.13.0 - 2026-12-13
 
 ### Added

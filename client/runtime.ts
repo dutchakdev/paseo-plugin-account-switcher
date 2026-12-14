@@ -156,6 +156,7 @@ export function createClientRuntime(client: PluginClientContext, icon: PluginBut
   const timer = setInterval(() => { void refreshDirectory(); void refreshData(); }, 30_000);
   return {
     refresh() { void refreshDirectory(); void refreshData(); },
+    getAccounts: () => state,
     getError: () => directoryError ?? dataError,
     getModalTarget: () => modalTarget,
     closeModal,
