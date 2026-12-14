@@ -120,6 +120,42 @@ it("keeps Claude and Codex integrated when Cursor is disabled or its entry is re
   expect(registry.accounts.filter(a=>a.provider==="cursor")).toHaveLength(3);
 });
 
+it("keeps Claude and Codex integrated when Cursor's configuration is rejected",async()=>{
+  const f=await fixture();
+  const cursorEnv:Record<string,unknown>={CURSOR_CONFIG_DIR:f.shared,XDG_CONFIG_HOME:f.sourceHomes.cursor,CURSOR_API_KEY:"synthetic"};
+  const config:{providers:Record<string,Record<string,unknown>>}={providers:{cursor:{extends:"acp",command:[process.execPath,f.cli,"acp"],env:cursorEnv},claude:{command:[process.execPath]},codex:{command:[process.execPath]}}};
+  const paseo={config:{get:async()=>({config}),patch:async(input:{providers:Record<string,Record<string,unknown>>})=>{Object.assign(config.providers,input.providers);}}} as unknown as PaseoApi;
+  const off={enabled:true,providers:["claude","codex"],error:expect.stringContaining("Cursor account switching is off")};
+  // Rejected before Cursor is integrated: enabling covers Claude and Codex, and Cursor keeps its own command.
+  await installIntegration(paseo,f.store);
+  expect((await f.store.read()).integration).toEqual(off);
+  expect((await f.store.read()).available.cursor).toBe(true);
+  expect(config.providers.cursor.command).toEqual([process.execPath,f.cli,"acp"]);
+  delete cursorEnv.CURSOR_API_KEY;
+  await installIntegration(paseo,f.store);
+  expect((await f.store.read()).integration).toEqual({enabled:true,error:null,providers:["claude","codex","cursor"]});
+  // Rejected once integrated: only Cursor leaves the integration, and only its pending launch is cancelled.
+  await f.store.prepare("claude-chat","claude",null);await f.store.prepare("cursor-chat","cursor",f.first.id);
+  await f.store.change(r=>{for(const b of r.bindings)b.launchToken="pending";});
+  cursorEnv.CURSOR_AUTH_TOKEN="synthetic";
+  await reconcileIntegration(paseo,f.store);await prepareRuntime(paseo,f.store);
+  let registry=await f.store.read();
+  expect(registry.integration).toEqual(off);
+  expect(registry.bindings.map(b=>[b.agentId,b.launchToken])).toEqual([["claude-chat","pending"],["cursor-chat",null]]);
+  // Fixing the configuration is not drift; Cursor stays off until it is enabled again.
+  delete cursorEnv.CURSOR_AUTH_TOKEN;
+  await reconcileIntegration(paseo,f.store);await prepareRuntime(paseo,f.store);
+  expect((await f.store.read()).integration).toEqual(off);
+  await installIntegration(paseo,f.store);
+  expect((await f.store.read()).integration).toEqual({enabled:true,error:null,providers:["claude","codex","cursor"]});
+  // The daemon's environment is checked too, after a restart as well as while running.
+  vi.stubEnv("CURSOR_API_KEY","synthetic");
+  await prepareRuntime(paseo,f.store);await reconcileIntegration(paseo,f.store);
+  registry=await f.store.read();
+  expect(registry.integration).toEqual(off);
+  expect(registry.bindings.find(b=>b.agentId==="claude-chat")?.launchToken).toBe("pending");
+});
+
 it("refuses a managed Cursor profile whose credentials are redirected elsewhere",async()=>{
   const f=await fixture(),registry=await f.store.read(),elsewhere=join(f.root,"elsewhere");
   await mkdir(elsewhere);await writeFile(join(elsewhere,"auth.json"),JSON.stringify({email:"other@example.test",id:9}));

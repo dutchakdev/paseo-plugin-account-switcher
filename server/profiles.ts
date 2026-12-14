@@ -13,7 +13,7 @@ AUTH_ENV.push("CLAUDE_BG_AUTH_SNAPSHOT_PATH","GATEWAY_TOKEN_FILE_DESCRIPTOR","WE
 export function assertSubscriptionEnvironment(provider: Provider, environment: Record<string, unknown>): void {
   if (provider === "cursor") {
     if (process.platform !== "linux") throw new Error("Cursor account switching is supported only on Linux.");
-    if (environment.CURSOR_API_KEY || environment.CURSOR_AUTH_TOKEN) throw new Error("Cursor API key overrides are incompatible with isolated accounts.");
+    if (environment.CURSOR_API_KEY || environment.CURSOR_AUTH_TOKEN) throw new Error("Cursor API key overrides are incompatible with isolated accounts. Remove CURSOR_API_KEY and CURSOR_AUTH_TOKEN from the Cursor provider settings and daemon environment.");
     return;
   }
   const conflicting = AUTH_ENV.some(key => {
