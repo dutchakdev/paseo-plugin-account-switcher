@@ -99,12 +99,12 @@ const theme = {
 const baseState = (patch: Partial<AccountState> = {}): AccountState => ({
   accounts: [],
   bindings: [],
-  defaults: { claude: null, codex: null },
+  defaults: { claude: null, codex: null, cursor: null },
   fallback: { claude: true, codex: true },
   autoFailover: { claude: false, codex: false },
   keyFallback: { claude: false, codex: false },
   integration: { enabled: true, error: null },
-  providers: { claude: { available: true, integrated: true }, codex: { available: true, integrated: true } },
+  providers: { claude: { available: true, integrated: true }, codex: { available: true, integrated: true }, cursor: { available: false, integrated: false } },
   ...patch,
 });
 
@@ -113,7 +113,7 @@ const subAccount = (id: string, provider: "claude" | "codex" = "claude"): Accoun
   email: null, plan: "Pro", authStatus: "ready", createdAt: "2026-12-08", login: null,
 });
 
-const keyAccount = (id: string, provider: "claude" | "codex" = "claude"): Account => ({
+const keyAccount = (id: string, provider: "claude" | "codex" = "claude"): Account & { provider: "claude" | "codex" } => ({
   id, provider, kind: "apiKey", keyHint: "…1234", source: "managed", label: `Key ${id}`,
   email: null, plan: "API key", authStatus: "ready", createdAt: "2026-12-08", login: null,
 });
@@ -262,7 +262,7 @@ describe("AccountsSurface API key layout and opt-in switch", () => {
   it("shows API keys section with Add API key only when CLI is available, and counts subscriptions only for No accounts", () => {
     const tree = renderSurface(baseState({
       accounts: [keyAccount("k1", "claude")],
-      providers: { claude: { available: true, integrated: true }, codex: { available: false, integrated: false } },
+      providers: { claude: { available: true, integrated: true }, codex: { available: false, integrated: false }, cursor: { available: false, integrated: false } },
     }));
 
     const claude = providerSection(tree, "Claude");
@@ -273,7 +273,7 @@ describe("AccountsSurface API key layout and opt-in switch", () => {
     (addKeyAction.props.onPress as () => void)();
     const opened = providerSection(renderSurface(baseState({
       accounts: [keyAccount("k1", "claude")],
-      providers: { claude: { available: true, integrated: true }, codex: { available: false, integrated: false } },
+      providers: { claude: { available: true, integrated: true }, codex: { available: false, integrated: false }, cursor: { available: false, integrated: false } },
     })), "Claude");
     expect(elements(opened).some(e => e.type === AddKeyForm && e.props.provider === "claude")).toBe(true);
 
@@ -295,7 +295,7 @@ describe("AccountsSurface API key layout and opt-in switch", () => {
     fixture.reset();
     const withKey = renderSurface(baseState({
       accounts: [subAccount("s1", "claude"), keyAccount("k1", "claude")],
-      defaults: { claude: "s1", codex: null },
+      defaults: { claude: "s1", codex: null, cursor: null },
       fallback: { claude: true, codex: true },
       keyFallback: { claude: false, codex: false },
     }));
@@ -315,7 +315,7 @@ describe("AccountsSurface API key layout and opt-in switch", () => {
   it("disables Continue on an API key until a default account is chosen", () => {
     const tree = renderSurface(baseState({
       accounts: [subAccount("s1", "claude"), keyAccount("k1", "claude")],
-      defaults: { claude: null, codex: null },
+      defaults: { claude: null, codex: null, cursor: null },
       fallback: { claude: true, codex: true },
       keyFallback: { claude: false, codex: false },
     }));
@@ -327,7 +327,7 @@ describe("AccountsSurface API key layout and opt-in switch", () => {
   it("disables Continue on an API key with the fixed hint when Always use the default is on", () => {
     const tree = renderSurface(baseState({
       accounts: [subAccount("s1", "claude"), keyAccount("k1", "claude")],
-      defaults: { claude: "s1", codex: null },
+      defaults: { claude: "s1", codex: null, cursor: null },
       fallback: { claude: false, codex: true },
       keyFallback: { claude: true, codex: false },
     }));

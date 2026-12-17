@@ -44,7 +44,7 @@ export function discoverAccounts(registry: Pick<Registry, "accounts" | "integrat
   for (const account of accounts) {
     if (account.kind === "apiKey") continue;
     // `loginToken` marks a sign-in still in progress. An `error` status is a failed check, so the last limits stay worth showing.
-    if (account.authStatus === "needs_auth" || account.loginToken || !account.identityKey) continue;
+    if (account.provider === "cursor" || account.authStatus === "needs_auth" || account.loginToken || !account.identityKey) continue;
     if (!integrated(account.provider) && (account.source === "system" || account.identityKey === systemIdentity(account.provider))) continue;
     const key = usageKey(account.provider, account.identityKey);
     // Two accounts signed in as one login are one account to Paseo, which wants unique keys.

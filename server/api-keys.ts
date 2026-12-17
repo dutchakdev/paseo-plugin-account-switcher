@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { Provider } from "../shared/contracts";
+import type { ApiKeyProvider } from "../shared/contracts";
 import { atomicWrite, isMissing } from "./files";
 
 const ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models?limit=1000";
@@ -40,7 +40,7 @@ function extractModelIds(body: unknown): string[] | null {
 }
 
 export async function checkApiKey(
-  provider: Provider,
+  provider: ApiKeyProvider,
   key: string,
   fetchImpl: typeof fetch = fetch,
   timeoutMs = 10_000,

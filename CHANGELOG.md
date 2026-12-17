@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Cursor account switching on Linux, with browser sign-in, defaults for new chats, switching an idle chat without losing its session, and per-account usage in Accounts and the chat switcher. Cursor appears in Accounts once it is set up in Paseo. Disabling or removing it in Paseo, or a Cursor configuration that overrides its authentication, leaves Claude and Codex switching on.
+
+### Changed
+
+- Once Cursor is set up, versions without Cursor support cannot read the account registry. Back up `registry.json` before setting up Cursor; downgrading requires restoring that backup, which also rolls back settings and chat assignments made since.
+
 ## 0.14.0 - 2026-12-14
 
 ### Added
