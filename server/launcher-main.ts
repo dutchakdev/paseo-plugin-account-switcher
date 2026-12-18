@@ -1,7 +1,7 @@
 import { profileHome, validProfile } from "./profile-home";
 import { spawn } from "node:child_process";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { readRegistry } from "./store";
+import { launchTarget, readRegistry } from "./store";
 import { assertManagedCommand, buildAccountEnv, prepareProfile } from "./profiles";
 import { readKeyFile } from "./api-keys";
 import { atomicWrite } from "./files";
@@ -26,8 +26,8 @@ async function main(): Promise<void> {
   // Set by the wrapper only to run Paseo's Electron as Node; the provider CLI must not inherit it.
   if (env.ACCOUNT_SWITCHER_ELECTRON) { delete env.ELECTRON_RUN_AS_NODE; delete env.ACCOUNT_SWITCHER_ELECTRON; }
   const login = args[0] === "--account-switcher-login", agentId = env.PASEO_AGENT_ID;
-  const binding = agentId ? registry.bindings.find(candidate => candidate.agentId === agentId && candidate.provider === provider) : undefined;
-  const accountId = login ? args[1] : binding?.launchAccountId ?? binding?.currentAccountId;
+  const target = launchTarget(registry, agentId, provider), binding = target.binding;
+  const accountId = login ? args[1] : target.accountId;
   if (login && (!accountId || (args.length !== 2 && !(provider === "codex" && args.length === 3 && args[2] === "--browser")))) throw new LauncherError("Invalid account login arguments.");
   const account = accountId ? registry.accounts.find(candidate => candidate.id === accountId && candidate.provider === provider) : undefined;
   if (accountId && !account) throw new LauncherError("Assigned account profile is unavailable; launch refused.");

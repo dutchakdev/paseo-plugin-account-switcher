@@ -220,7 +220,7 @@ Monitoring sends no model messages. The official CLIs own authentication and tok
 
 ### In Paseo's usage
 
-The plugin also reports to Paseo's own Usage view, as the source **Account Switcher**. A daemon without usage sources skips this; Accounts shows the same limits.
+The plugin also reports to Paseo's own Usage view, as the source **Account Switcher**. A daemon without usage sources skips this, as does a daemon that rejects the source; the plugin logs the reason and keeps running. Accounts shows the same limits.
 
 - It lists each managed subscription account that is signed in, with its plan and limit windows. While **Account switching** is on for a provider, it also reports that provider's **Current CLI** login: Paseo skips its own local-login discovery for wrapper commands such as the plugin's launcher. Multiple copies of one login appear once. The Usage view prefers a verified sign-in and uses the saved account’s name when both copies are equally healthy. With account switching off, the **Current CLI** login and its saved copies are left to Paseo's own cards. Accounts that need sign-in or are in the middle of one, and API key accounts, stay out of the list.
 - It shows the plugin's last reading and sends no request to a provider when you open the view. A reading marked stale in Accounts shows its last values in Paseo's view without the mark. A limit the provider names without a percentage or an amount (Claude lists a few) is left out, as Paseo's own cards leave it out.

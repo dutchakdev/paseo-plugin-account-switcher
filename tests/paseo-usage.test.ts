@@ -317,6 +317,14 @@ describe("registerPaseoUsage", () => {
   it("does nothing on a daemon without usage sources", () => {
     expect(registerPaseoUsage({} as PluginServerContext, controller([]))).toBe(false);
   });
+  it("starts without the source when the daemon refuses it, and says why", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const refusing = { registerUsageSource: () => { throw new Error("source id already registered"); } } as unknown as PluginServerContext;
+      expect(registerPaseoUsage(refusing, controller([]))).toBe(false);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("source id already registered"));
+    } finally { error.mockRestore(); }
+  });
   it("registers one source that accepts only an account locator", () => {
     const { registered, source } = register();
     expect(registered).toBe(true);

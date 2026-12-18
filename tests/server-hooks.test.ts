@@ -488,6 +488,13 @@ describe("a turn that fails on a used-up account", () => {
     await on.get("agent.turn_ended")!(claudeCompleted("turn-9"), { paseo });
     expect(rows(appended).map(item => [item.id, item.data.resetsAt])).toEqual([[rowId, resetsAt], ["account-failover-agent-1-turn-9", later]]);
   });
+  it("offers once when a failed turn is reported twice without an id", async () => {
+    readings(reading("work", 100), reading("second", 10));
+    const { on } = startAll(), { appended, paseo } = paseoRecorder();
+    await on.get("agent.turn_ended")!({ ...ended(), turnId: null }, { paseo });
+    await on.get("agent.turn_ended")!({ ...ended(), turnId: null }, { paseo });
+    expect(rows(appended).map(item => item.data.state)).toEqual(["offered"]);
+  });
   it("checks a failed Claude turn as a failed Codex one, without waiting for the last reading", async () => {
     onClaude();
     readings(reading("claude-work", 100, "claude"), reading("claude-second", 10, "claude"));

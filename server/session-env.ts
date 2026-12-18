@@ -1,4 +1,4 @@
-import type { Registry } from "./store";
+import { launchTarget, type Registry } from "./store";
 
 /**
  * The login directory Paseo's own usage sources read for this agent: Claude from `CLAUDE_CONFIG_DIR`,
@@ -12,9 +12,8 @@ export function profileEnv(registry: Registry, agentId: string, provider: string
   if (provider !== "claude" && provider !== "codex") return {};
   // Without the launcher in the chain the CLI runs on the system login, whatever the binding says.
   if (!registry.integration.enabled || !registry.integration.providers.includes(provider)) return {};
-  const binding = registry.bindings.find(candidate => candidate.agentId === agentId && candidate.provider === provider);
-  // The same choice the launcher makes: the account an agent is launching on wins over the one it ran on.
-  const accountId = binding?.launchAccountId ?? binding?.currentAccountId;
+  // The same choice the launcher makes, from the same helper.
+  const { accountId } = launchTarget(registry, agentId, provider);
   const account = accountId ? registry.accounts.find(candidate => candidate.id === accountId && candidate.provider === provider) : undefined;
   if (account?.source !== "managed") return {};
   return provider === "claude" ? { CLAUDE_CONFIG_DIR: account.home } : { CODEX_HOME: account.home };

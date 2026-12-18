@@ -65,6 +65,13 @@ export function boundAccount(registry: Registry, agentId: string, provider: Prov
  const bound = registry.bindings.find(b => b.agentId === agentId && b.provider === provider);
  return bound ? bound.currentAccountId : registry.accounts.find(a => a.source === "system" && a.provider === provider)?.id ?? null;
 }
+/** The binding an agent launches with and the account it launches on: a pending launch wins over the account the agent
+ * last ran on. The launcher and the environment Paseo's usage sources read both use it; a different choice in either
+ * would have Paseo read one login while the CLI runs on another. Null without a binding. */
+export function launchTarget(registry: Registry, agentId: string | undefined, provider: Provider): { binding: StoredBinding | undefined; accountId: string | null } {
+ const binding = agentId ? registry.bindings.find(b => b.agentId === agentId && b.provider === provider) : undefined;
+ return { binding, accountId: binding?.launchAccountId ?? binding?.currentAccountId ?? null };
+}
 export class AccountStore {
  private queue: Promise<unknown> = Promise.resolve();
  constructor(readonly root: string) {}
