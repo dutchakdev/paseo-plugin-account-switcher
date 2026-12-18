@@ -111,23 +111,29 @@ export function usageReport(snapshot: UsageSnapshot | undefined): UsageReport {
   return { status: "available", ...(snapshot.plan ? { planLabel: snapshot.plan } : {}), windows, ...(details.length ? { details } : {}) };
 }
 
-/** Registers the source; false on a daemon without usage sources (Paseo before 0.11). */
+/** Registers the source; false on a daemon without usage sources (Paseo before 0.11) or one that refuses it. The
+ * plugin works without it: the Accounts screen shows the same limits, so a refusal is logged and start-up continues. */
 export function registerPaseoUsage(server: PluginServerContext, controller: UsageController): boolean {
   if (typeof server.registerUsageSource !== "function") return false;
-  server.registerUsageSource({
-    id: SOURCE_ID,
-    label: "Account Switcher",
-    input: InputSchema,
-    async discover(scope) {
-      await controller.ready;
-      return discoverAccounts(await controller.store.read(), scope);
-    },
-    // The plugin's cached snapshot: opening the Usage view never costs a provider request.
-    async fetch(input) {
-      const { accountId } = InputSchema.parse(input);
-      const snapshots = await controller.usage.list();
-      return usageReport(snapshots.find(snapshot => snapshot.accountId === accountId));
-    },
-  });
+  try {
+    server.registerUsageSource({
+      id: SOURCE_ID,
+      label: "Account Switcher",
+      input: InputSchema,
+      async discover(scope) {
+        await controller.ready;
+        return discoverAccounts(await controller.store.read(), scope);
+      },
+      // The plugin's cached snapshot: opening the Usage view never costs a provider request.
+      async fetch(input) {
+        const { accountId } = InputSchema.parse(input);
+        const snapshots = await controller.usage.list();
+        return usageReport(snapshots.find(snapshot => snapshot.accountId === accountId));
+      },
+    });
+  } catch (error) {
+    console.error(`Could not add Account Switcher to Paseo's Usage view: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
   return true;
 }

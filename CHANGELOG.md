@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The plugin starts even if Paseo rejects its Usage view source. It logs the reason, and Accounts still shows every account's limits.
+
 ## 0.14.0 - 2026-12-14
 
 ### Added

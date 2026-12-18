@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AccountStore, readRegistry } from "../server/store";
+import { AccountStore, launchTarget, readRegistry, type Registry } from "../server/store";
 import { AccountSchema } from "../shared/contracts";
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -141,4 +141,14 @@ it("never enrolls a key or a legacy subscription reserved for automatic return",
    Object.assign(state.bindings[0], {currentAccountId:key.id, launchAccountId:null, pendingAccountId:null, returnTo:sub.id});
  });
  expect((await store.updateIdentity(sub.id, ready)).recoveryPrincipal).toBeUndefined();
+});
+
+it("launches an agent on its pending account before the one it last ran on", () => {
+  const binding = (currentAccountId: string | null, launchAccountId: string | null) => ({ agentId: "agent-1", provider: "claude", currentAccountId, launchAccountId });
+  const target = (bindings: unknown[], agentId: string | undefined) => launchTarget({ bindings } as unknown as Registry, agentId, "claude").accountId;
+  expect(target([binding("work", "other")], "agent-1")).toBe("other");
+  expect(target([binding("work", null)], "agent-1")).toBe("work");
+  expect(target([binding(null, "other")], "agent-1")).toBe("other");
+  expect(target([{ ...binding("work", "other"), provider: "codex" }], "agent-1")).toBeNull();
+  expect(target([binding("work", "other")], undefined)).toBeNull();
 });
