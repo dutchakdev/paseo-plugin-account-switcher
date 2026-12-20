@@ -46,7 +46,7 @@ describe("manual switch readiness", () => {
   it("distinguishes an unbound system session from a failed switch with unknown actual identity", () => {
     const state: AccountState = {
       accounts: [{ id: "system-codex", provider: "codex", kind: "subscription", source: "system", label: "System Codex", authStatus: "ready", email: null, plan: null, createdAt: "2026-09-15" }],
-      bindings: [], defaults: { claude: null, codex: null }, fallback: { claude: true, codex: true }, autoFailover: { claude: false, codex: false }, keyFallback: { claude: false, codex: false }, integration: { enabled: true, error: null }, providers: { claude: { available: true, integrated: true }, codex: { available: true, integrated: true } },
+      bindings: [], defaults: { claude: null, codex: null, cursor: null }, fallback: { claude: true, codex: true }, autoFailover: { claude: false, codex: false }, keyFallback: { claude: false, codex: false }, integration: { enabled: true, error: null }, providers: { claude: { available: true, integrated: true }, codex: { available: true, integrated: true }, cursor: { available: false, integrated: false } },
     };
     expect(currentAccount(state, "agent", "codex")?.id).toBe("system-codex");
     expect(currentAccountName(state, "agent", "codex")).toBe("System Codex");
@@ -86,7 +86,7 @@ describe("API key presentation", () => {
   it("exports the paid tag, kind guard and verified console spend-limit links", () => {
     expect(PAID_TAG).toBe("API key · paid per token");
     expect(isKey(key)).toBe(true);
-    expect(isKey({ kind: "subscription" })).toBe(false);
+    expect(isKey({ kind: "subscription", provider: "claude" })).toBe(false);
     expect(SPEND_LIMITS).toEqual({
       claude: { console: "Claude Console", url: "https://platform.claude.com/spending/spend-limits" },
       codex: { console: "OpenAI Platform", url: "https://platform.openai.com/settings/organization/limits" },
@@ -109,8 +109,8 @@ describe("API key presentation", () => {
         { id: "work", provider: "claude", kind: "subscription", source: "managed", label: "Work", email: null, plan: null, authStatus: "ready", createdAt: "2026-12-08", login: null },
         { ...key, id: "codex-key", provider: "codex", keyHint: "…c3d4", label: "Codex Backup" },
       ],
-      bindings: [], defaults: { claude: null, codex: null }, fallback: { claude: true, codex: true }, autoFailover: { claude: false, codex: false }, keyFallback: { claude: false, codex: false },
-      integration: { enabled: true, error: null }, providers: { claude: { available: true, integrated: true }, codex: { available: true, integrated: true } },
+      bindings: [], defaults: { claude: null, codex: null, cursor: null }, fallback: { claude: true, codex: true }, autoFailover: { claude: false, codex: false }, keyFallback: { claude: false, codex: false },
+      integration: { enabled: true, error: null }, providers: { claude: { available: true, integrated: true }, codex: { available: true, integrated: true }, cursor: { available: false, integrated: false } },
     };
     expect(switcherCandidates(state, "claude").map((account) => account.id)).toEqual(["system-claude", "work", "backup-key"]);
     expect(switcherCandidates(state, "codex").map((account) => account.id)).toEqual(["system-codex", "codex-key"]);

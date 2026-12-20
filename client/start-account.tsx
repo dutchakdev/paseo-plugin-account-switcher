@@ -22,7 +22,7 @@ type SelectControl = ComponentType<{
 
 export function startOptions(state: AccountState, provider: Provider, selected: string): Option[] {
   const preferred = state.defaults[provider];
-  const locked = preferred && !state.fallback[provider];
+  const locked = provider !== "cursor" && preferred && !state.fallback[provider];
   const accounts = switcherCandidates(state, provider).filter(account =>
     state.providers[provider].integrated && (!locked || preferred === account.id) &&
     account.authStatus === "ready" && !account.login);
@@ -47,7 +47,7 @@ export function registerStartAccount(client: sdk.PluginClientContext, runtime: R
     const composer = useComposer!();
     const state = useSyncExternalStore(runtime.subscribe, runtime.getAccounts, runtime.getAccounts);
     const provider = composer.agent.provider;
-    if (composer.context === "agent" || !state || (provider !== "claude" && provider !== "codex") || !Select) return null;
+    if (composer.context === "agent" || !state || (provider !== "claude" && provider !== "codex" && provider !== "cursor") || !Select) return null;
     const saved = StartAccount.safeParse(composer.agent.metadata?.[START_ACCOUNT]).data;
     const value = saved?.hostId === host.id && saved.provider === provider ? saved.id : "";
     const options = startOptions(state, provider, value);

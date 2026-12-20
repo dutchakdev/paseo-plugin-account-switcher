@@ -1,18 +1,18 @@
-import type { Account, AccountState, Provider, UsageSnapshot, UsageWindow } from "../shared/contracts";
+import type { Account, AccountState, ApiKeyProvider, Provider, UsageSnapshot, UsageWindow } from "../shared/contracts";
 
-export const providerName: Record<Provider, string> = { claude: "Claude", codex: "Codex · ChatGPT" };
+export const providerName: Record<Provider, string> = { claude: "Claude", codex: "Codex · ChatGPT", cursor: "Cursor" };
 
 /** What a key's usage is called wherever a key stands in for a usage summary. */
 export const PAID_SHORT = "paid per token";
 export const PAID_TAG = `API key · ${PAID_SHORT}`;
 
-export const SPEND_LIMITS: Record<Provider, { console: string; url: string }> = {
+export const SPEND_LIMITS: Record<ApiKeyProvider, { console: string; url: string }> = {
   claude: { console: "Claude Console", url: "https://platform.claude.com/spending/spend-limits" },
   codex: { console: "OpenAI Platform", url: "https://platform.openai.com/settings/organization/limits" },
 };
 
-export function isKey(account: Pick<Account, "kind">): boolean {
-  return account.kind === "apiKey";
+export function isKey(account: Pick<Account, "kind" | "provider">): account is { kind: "apiKey"; provider: ApiKeyProvider } {
+  return account.kind === "apiKey" && account.provider !== "cursor";
 }
 
 export function switcherCandidates(state: AccountState, provider: Provider): Account[] {
@@ -21,7 +21,7 @@ export function switcherCandidates(state: AccountState, provider: Provider): Acc
 }
 
 /** An account's name where several are listed in a sentence: a key says it is paid. */
-export function accountLabelWithTag(account: Pick<Account, "kind" | "label">): string {
+export function accountLabelWithTag(account: Pick<Account, "kind" | "label" | "provider">): string {
   return isKey(account) ? `${account.label} (${PAID_TAG})` : account.label;
 }
 
@@ -35,7 +35,7 @@ export function switcherDetail(account: Account, snapshot: UsageSnapshot | undef
   return usageSummary(snapshot, now);
 }
 
-export function spendLimitSentence(provider: Provider): string {
+export function spendLimitSentence(provider: ApiKeyProvider): string {
   // OpenAI only stops requests at its limit when "Enforce a hard limit" is on; a limit alone does not stop requests.
   return provider === "codex"
     ? `Balance not available. In the ${SPEND_LIMITS.codex.console}, set a monthly spend limit to your monthly credits and turn on Enforce a hard limit.`
@@ -44,7 +44,7 @@ export function spendLimitSentence(provider: Provider): string {
 
 export function supportedProvider(value: string): Provider | null {
   const name = value.split("/")[0];
-  return name === "claude" || name === "codex" ? name : null;
+  return name === "claude" || name === "codex" || name === "cursor" ? name : null;
 }
 
 export function percent(value: number | null): string {

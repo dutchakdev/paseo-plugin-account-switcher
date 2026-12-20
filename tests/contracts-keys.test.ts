@@ -71,11 +71,12 @@ describe("API key contracts", () => {
     const state = StateSchema.parse({
       accounts: [],
       bindings: [],
-      defaults: { claude: null, codex: null },
+      defaults: { claude: null, codex: null, cursor: null },
       integration: { enabled: false, error: null },
       providers: {
         claude: { available: true, integrated: false },
         codex: { available: true, integrated: false },
+        cursor: { available: false, integrated: false },
       },
     });
     expect(state.keyFallback).toEqual({ claude: false, codex: false });

@@ -66,7 +66,7 @@ export function AgentSwitcher({ theme, host, agentId, onChanged, openAccounts, c
     {accounts.error ? <Notice theme={theme} tone="danger">{errorMessage(accounts.error)}</Notice> : null}
     {usage.error ? <Notice theme={theme} tone="danger">{errorMessage(usage.error)}</Notice> : null}
     {live.error ? <Notice theme={theme} tone="danger">Agent status unconfirmed: {errorMessage(live.error)}</Notice> : null}
-    {!provider && !live.isPending ? <Notice theme={theme}>Account switching is available for Claude and Codex only.</Notice> : null}
+    {!provider && !live.isPending ? <Notice theme={theme}>Account switching is available for Claude, Codex, and Cursor.</Notice> : null}
     {off ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <View style={{ flex: 1, minWidth: 0 }}><Notice theme={theme} tone="warning">{off}</Notice></View>
       {status?.available

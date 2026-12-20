@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UsageSnapshot } from "../shared/contracts";
 import type { PaseoApi } from "../server/paseo-api";
-import type { Registry, StoredAccount, StoredBinding } from "../server/store";
+import { RegistrySchema, type Registry, type StoredAccount, type StoredBinding } from "../server/store";
 import { SwitchRefusal } from "../server/switching";
 import { KeyReturn } from "../server/key-return";
 
@@ -67,7 +67,7 @@ function okSnapshot(accountId: string, usedPercent = 20, extra: Partial<UsageSna
 }
 
 function baseRegistry(): Registry {
-  return {
+  return RegistrySchema.parse({
     version: 1,
     accounts: [
       account({ id: "a", label: "Work" }),
@@ -85,7 +85,7 @@ function baseRegistry(): Registry {
     originalCommands: { claude: ["claude"], codex: null },
     available: { claude: true, codex: false },
     integration: { enabled: true, error: null, providers: ["claude"] },
-  };
+  });
 }
 
 function setup(overrides: { registry?: Registry; snapshots?: UsageSnapshot[] } = {}) {
