@@ -26,6 +26,13 @@ async function update(fn) {
     try { require('node:child_process').spawn(process.execPath,[__filename,'worker-server'],{env:{...process.env,AGENT_CLI_SOCKET_PATH:path.join(os.homedir(),'renamed.sock')},stdio:'ignore'}); return console.log('started'); }
     catch (error) { return console.log(error.message); }
   }
+  if (args[0] === 'unsplit') {
+    // Block writes that bypass the config split.
+    const tmp=path.join(path.dirname(shared),'fixture-next.json'),results=[];
+    await io.writeFile(tmp,'{}');
+    for(const write of [()=>fs.writeFileSync(config,'{}'),()=>fs.renameSync(tmp,config),()=>io.open(config,'w')])try{await write();results.push('written');}catch(error){results.push(error.message);}
+    return console.log(JSON.stringify(results));
+  }
   if (args[0] === 'drift') {
     // Credential calls a CLI update could switch to: other APIs, path forms, and a temporary file renamed into place.
     process.chdir(path.dirname(auth));

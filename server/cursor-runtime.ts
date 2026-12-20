@@ -34,6 +34,12 @@ const where=file=>{try{return path.resolve(file instanceof URL?url.fileURLToPath
 const real=dir=>{for(let head=dir,rest=[];;){try{return path.join(fs.realpathSync(head),...rest);}catch{const up=path.dirname(head);if(up===head)return dir;rest.unshift(path.basename(head));head=up;}}};
 const sameDir=(dir,known)=>dir===known||real(dir)===real(known);
 const isConfig=file=>!!file&&path.basename(file)===path.basename(config)&&sameDir(path.dirname(file),path.dirname(config));
+// Only fs.promises.writeFile and rename split the shared config. Refuse other writes.
+const refused='Cursor config isolation was not confirmed';
+function guard(name,args){
+ const flags=args[1], writes=/^(writeFile|appendFile|rename|copyFile|createWriteStream)/.test(name)||/^open/.test(name)&&(typeof flags==='number'?flags&(fs.constants.O_WRONLY|fs.constants.O_RDWR):typeof flags==='string'&&!/^(r|rs|sr)$/.test(flags));
+ if(writes&&isConfig(where(args[/^(rename|copyFile)/.test(name)?1:0])))throw Error(refused);
+}
 // Node file calls naming Cursor's credential file, or a temporary file beside it, in any path form use the account's
 // file instead. Redirection confirms the launch even if the read then fails: Cursor treats that as signed out.
 function redirect(name,args){
@@ -45,7 +51,7 @@ function redirect(name,args){
  confirm();return args;
 }
 const calls=['readFile','writeFile','appendFile','open','rename','copyFile','unlink','rm','truncate','chmod'];
-for(const name of [...calls,...calls.map(name=>name+'Sync'),'createReadStream','createWriteStream']){const original=fs[name];fs[name]=function(...args){return original.apply(this,redirect(name,args));};}
+for(const name of [...calls,...calls.map(name=>name+'Sync'),'createReadStream','createWriteStream']){const original=fs[name];fs[name]=function(...args){guard(name,args);return original.apply(this,redirect(name,args));};}
 async function readJSON(file){try{return JSON.parse(await read(file,'utf8'));}catch(e){if(e.code==='ENOENT')return {};throw e;}}
 async function saveLocal(value){
  const state={};for(const field of fields)if(value[field]!==undefined)state[field]=value[field];
@@ -55,7 +61,8 @@ async function saveLocal(value){
 }
 // Whatever lands in the shared config, written directly or renamed into place, keeps the shared copy's account fields.
 const object=text=>{try{const value=JSON.parse(String(text));if(value&&typeof value==='object'&&!Array.isArray(value))return value;}catch{}};
-async function split(value){
+async function split(raw){
+ const value=object(raw);if(!value)throw Error(refused);
  await saveLocal(value);const shared=await readJSON(config);
  for(const field of fields)if(Object.hasOwn(shared,field))value[field]=shared[field];else delete value[field];
  sawConfig=true;confirm();return JSON.stringify(value,null,2)+'\n';
@@ -63,6 +70,7 @@ async function split(value){
 for(const name of [...calls,'mkdir']){
  const original=io[name].bind(io);
  io[name]=async function(...args){
+  if(name!=='writeFile'&&name!=='rename')guard(name,args);
   const dir=(name==='chmod'||name==='mkdir'&&path.dirname(auth)!==path.dirname(config))&&where(args[0]);
   if(dir&&path.basename(dir)===path.basename(path.dirname(auth))&&sameDir(dir,path.dirname(auth)))args[0]=path.dirname(target);
   else redirect(name,args);
@@ -71,8 +79,8 @@ for(const name of [...calls,'mkdir']){
    for(const field of fields)if(Object.hasOwn(state,field))value[field]=state[field];else delete value[field];
    sawConfig=true;confirm();const result=JSON.stringify(value);return Buffer.isBuffer(raw)?Buffer.from(result):result;
   }
-  if(name==='writeFile'&&isConfig(where(args[0]))){const value=object(args[1]);if(value){const data=await split(value);args[1]=Buffer.isBuffer(args[1])?Buffer.from(data):data;}}
-  if(name==='rename'&&isConfig(where(args[1]))){const value=object(await read(args[0],'utf8').catch(()=>''));if(value)await write(args[0],await split(value));}
+  if(name==='writeFile'&&isConfig(where(args[0])))args[1]=await split(args[1]);
+  if(name==='rename'&&isConfig(where(args[1]))){const raw=await read(args[0],'utf8').catch(()=>'');await write(args[0],await split(raw));}
   return original(...args);
  };
 }

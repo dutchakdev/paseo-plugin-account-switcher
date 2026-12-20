@@ -42,6 +42,7 @@ it("isolates Cursor accounts and team state while preserving the user's environm
     }
     expect(sockets.size).toBe(2);
     expect((await run(first,"renamed-worker")).stdout.trim()).toBe("Cursor worker isolation was not confirmed");
+    expect(JSON.parse((await run(first,"unsplit")).stdout)).toEqual(Array(3).fill("Cursor config isolation was not confirmed"));
     expect(JSON.parse(await readFile(join(shared,"cli-config.json"),"utf8"))).toMatchObject({authInfo:{activeTeamId:303},privacyCache:{privacyMode:0},network:{useHttp1ForAgent:true}});
     expect(await readFile(globalAuth,"utf8")).toBe("system-account");
   } finally { await rm(root,{recursive:true,force:true}); }
