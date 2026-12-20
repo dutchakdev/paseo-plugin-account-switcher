@@ -4,7 +4,7 @@
 
 ### Added
 
-- Cursor account switching on Linux, with browser sign-in, defaults for new chats, switching an idle chat without losing its session, and per-account usage in Accounts and the chat switcher. Cursor appears in Accounts once it is set up in Paseo. Disabling or removing it in Paseo, or a Cursor configuration that overrides its authentication, leaves Claude and Codex switching on.
+- Cursor account switching on Linux, with browser sign-in, defaults for new chats, switching an idle chat without losing its session, and per-account usage in Accounts and the chat switcher. Cursor appears in Accounts once it is set up in Paseo. Disabling or removing it in Paseo, a Cursor configuration that overrides its authentication, or a Cursor command that cannot run leaves Claude and Codex switching on.
 
 ### Changed
 

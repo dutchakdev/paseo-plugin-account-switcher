@@ -97,6 +97,8 @@ async function readProviderConfig(paseo: PaseoApi) {
   catch { throw new Error("Could not read Paseo provider configuration. Retry once the host is ready."); }
 }
 
+const cursorOff = (reason: string): string => `Cursor account switching is off. ${reason} Then select Enable.`;
+
 /** Why Cursor's configuration would break account isolation, or null. It keeps only Cursor out of the integration. */
 function cursorRejection(config: Awaited<ReturnType<typeof readProviderConfig>>): string | null {
   const environment = config.providers.cursor?.env;
@@ -109,7 +111,7 @@ function cursorRejection(config: Awaited<ReturnType<typeof readProviderConfig>>)
       if (typeof value === "string" && value && !isAbsolute(value)) throw new Error("Cursor's XDG_CONFIG_HOME and CURSOR_CONFIG_DIR must be absolute paths.");
     }
     return null;
-  } catch (error) { return `Cursor account switching is off. ${(error as Error).message} Then select Enable.`; }
+  } catch (error) { return cursorOff((error as Error).message); }
 }
 
 export async function reconcileIntegration(paseo: PaseoApi, store: AccountStore): Promise<void> {
@@ -161,21 +163,27 @@ async function discoverRuntime(config: Awaited<ReturnType<typeof readProviderCon
   const cursorConfigured = process.platform === "linux" && !!config.providers.cursor && config.providers.cursor.enabled !== false;
   let rejected: string | null = null;
   for (const provider of providers) {
-    const current = commandArray(config.providers[provider]?.command);
-    // A disabled or removed Cursor is skipped, except for an entry that still runs through the launcher.
-    if (provider === "cursor" && !cursorConfigured && !owned(current, launcherPath(store.root, provider))) continue;
-    if (provider === "cursor") rejected = cursorRejection(config);
-    if (owned(current, launcherPath(store.root, provider))) {
-      ownership.push(provider);
-      if (!commands[provider]) throw new Error("The launcher is active without the original CLI command; restore the configuration manually.");
-      // Keep the recorded command when its CLI is gone: restoration still needs it.
-      const resolved = await resolveCommand(commands[provider]!, wrappers);
-      if (resolved) commands[provider] = resolved;
-      available[provider] = resolved !== null;
-    } else {
-      originals[provider] = current;
-      commands[provider] = await resolveCommand(current ?? (provider === "cursor" ? ["cursor-agent", "acp"] : [provider]), wrappers);
-      available[provider] = commands[provider] !== null;
+    try {
+      const current = commandArray(config.providers[provider]?.command);
+      // A disabled or removed Cursor is skipped, except for an entry that still runs through the launcher.
+      if (provider === "cursor" && !cursorConfigured && !owned(current, launcherPath(store.root, provider))) continue;
+      if (provider === "cursor") rejected = cursorRejection(config);
+      if (owned(current, launcherPath(store.root, provider))) {
+        ownership.push(provider);
+        if (!commands[provider]) throw new Error("The launcher is active without the original CLI command; restore the configuration manually.");
+        // Keep the recorded command when its CLI is gone: restoration still needs it.
+        const resolved = await resolveCommand(commands[provider]!, wrappers);
+        if (resolved) commands[provider] = resolved;
+        available[provider] = resolved !== null;
+      } else {
+        originals[provider] = current;
+        commands[provider] = await resolveCommand(current ?? (provider === "cursor" ? ["cursor-agent", "acp"] : [provider]), wrappers);
+        available[provider] = commands[provider] !== null;
+      }
+    } catch (error) {
+      // A Cursor command that cannot run is rejected like its configuration: only Cursor leaves the integration.
+      if (provider !== "cursor") throw error;
+      rejected = cursorOff((error as Error).message);
     }
     // A rejected Cursor keeps its last settings and stays out of the integration.
     if (!available[provider] || provider === "cursor" && rejected) { Object.assign(sourceEnvironment[provider], registry.sourceEnvironment[provider]); continue; }
@@ -216,16 +224,15 @@ async function discoverRuntime(config: Awaited<ReturnType<typeof readProviderCon
     if (!sameOwnership(ownership, state.integration.providers) && (ownership.length || state.integration.enabled || state.bindings.some(binding => binding.launchToken !== null))) disableIntegration(state, COMMAND_DRIFT);
     for (const account of state.accounts) if (account.source === "system") account.home = sourceHomes[account.provider];
   });
-  return config;
+  return { config, rejected, available, ownership };
 }
 
 export async function installIntegration(
   paseo: PaseoApi, store: AccountStore, prepare?: (integrated: readonly Provider[]) => Promise<void>,
 ): Promise<void> {
-  const config = await discoverCommands(paseo, store), { available } = await store.read();
-  const rejected = available.cursor ? cursorRejection(config) : null;
+  const { config, rejected, available, ownership } = await discoverCommands(paseo, store);
   // A provider without a CLI keeps its Paseo command. One whose launcher is already installed stays owned. A rejected Cursor stays out.
-  const integrated = providers.filter(provider => !(provider === "cursor" && rejected) && (available[provider] || owned(commandArray(config.providers[provider]?.command), launcherPath(store.root, provider))));
+  const integrated = providers.filter(provider => !(provider === "cursor" && rejected) && (available[provider] || ownership.includes(provider)));
   if (!integrated.length && rejected) throw new Error(rejected);
   await prepare?.(integrated);
   try {

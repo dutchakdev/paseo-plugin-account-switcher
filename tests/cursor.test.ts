@@ -156,6 +156,26 @@ it("keeps Claude and Codex integrated when Cursor's configuration is rejected",a
   expect(registry.bindings.find(b=>b.agentId==="claude-chat")?.launchToken).toBe("pending");
 });
 
+it("keeps Claude and Codex integrated when Cursor's command is broken",async()=>{
+  const f=await fixture(),recursive=[launcherPath(f.root,"claude")];
+  const config={providers:{cursor:{extends:"acp",command:recursive},claude:{command:[process.execPath]},codex:{command:[process.execPath]}}};
+  const paseo={config:{get:async()=>({config}),patch:async(input:{providers:Record<string,Record<string,unknown>>})=>{Object.assign(config.providers,input.providers);}}} as unknown as PaseoApi;
+  const off=(reason:string)=>({enabled:true,providers:["claude","codex"],error:expect.stringContaining(reason)});
+  // A recursive Cursor command: enabling covers Claude and Codex, and Cursor keeps its own command.
+  await installIntegration(paseo,f.store);
+  expect((await f.store.read()).integration).toEqual(off("recursive launcher"));
+  expect(config.providers.cursor.command).toEqual(recursive);
+  config.providers.cursor.command=[process.execPath,f.cli,"acp"];
+  await installIntegration(paseo,f.store);
+  expect((await f.store.read()).integration).toEqual({enabled:true,error:null,providers:["claude","codex","cursor"]});
+  // The Cursor launcher without its original command: only Cursor leaves, and enabling does not take it back.
+  await f.store.change(r=>{r.commands.cursor=null;});
+  await prepareRuntime(paseo,f.store);await reconcileIntegration(paseo,f.store);
+  expect((await f.store.read()).integration).toEqual(off("without the original CLI command"));
+  await installIntegration(paseo,f.store);
+  expect((await f.store.read()).integration).toEqual(off("without the original CLI command"));
+});
+
 it("refuses a managed Cursor profile whose credentials are redirected elsewhere",async()=>{
   const f=await fixture(),registry=await f.store.read(),elsewhere=join(f.root,"elsewhere");
   await mkdir(elsewhere);await writeFile(join(elsewhere,"auth.json"),JSON.stringify({email:"other@example.test",id:9}));
