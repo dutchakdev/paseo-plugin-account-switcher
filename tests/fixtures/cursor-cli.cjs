@@ -26,6 +26,11 @@ async function update(fn) {
     try { require('node:child_process').spawn(process.execPath,[__filename,'worker-server'],{env:{...process.env,AGENT_CLI_SOCKET_PATH:path.join(os.homedir(),'renamed.sock')},stdio:'ignore'}); return console.log('started'); }
     catch (error) { return console.log(error.message); }
   }
+  if (args[0] === 'unredirected') {
+    // Bypassing the redirect must not reach another login's worker.
+    try { require('node:net').connect(path.join(os.homedir(),'worker.sock')).on('error',()=>{}); return console.log('connected'); }
+    catch (error) { return console.log(error.message); }
+  }
   if (args[0] === 'unsplit') {
     // Block writes that bypass the config split.
     const tmp=path.join(path.dirname(shared),'fixture-next.json'),results=[];

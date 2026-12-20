@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 // Redirect Cursor's credential and account-specific config file operations inside
 // the CLI process. Other settings and ACP sessions remain shared.
 export const CURSOR_PRELOAD = String.raw`
-const fs=require('node:fs'), path=require('node:path'), os=require('node:os'), url=require('node:url'), crypto=require('node:crypto'), cp=require('node:child_process'), http=require('node:http');
+const fs=require('node:fs'), path=require('node:path'), os=require('node:os'), url=require('node:url'), crypto=require('node:crypto'), cp=require('node:child_process'), http=require('node:http'), net=require('node:net');
 const target=process.env.PASEO_CURSOR_AUTH_FILE, marker=process.env.PASEO_CURSOR_PRELOAD_MARKER;
 const options=process.env.PASEO_CURSOR_ORIGINAL_NODE_OPTIONS, store=process.env.PASEO_CURSOR_ORIGINAL_STORE;
 if(!target)throw Error('Missing Cursor credential profile');
@@ -16,6 +16,8 @@ const own={};for(const key of ['NODE_OPTIONS','AGENT_CLI_CREDENTIAL_STORE','PASE
 // was moved from; any other worker is refused rather than shared with another account.
 const sockets=new Set(), socket=file=>path.join(path.dirname(file),crypto.createHash('sha256').update(target).digest('hex').slice(0,6)+'.sock');
 const request=http.request;http.request=function(opts,...args){if(typeof opts?.socketPath==='string'&&path.basename(opts.socketPath)==='worker.sock'){sockets.add(opts.socketPath);opts={...opts,socketPath:socket(opts.socketPath)};}return request.call(this,opts,...args);};
+// Block direct connections to Cursor's socket to avoid sharing another login's worker.
+const connect=net.Socket.prototype.connect;net.Socket.prototype.connect=function(...args){const options=Array.isArray(args[0])?args[0][0]:args[0],file=typeof options==='string'?options:options?.path;if(typeof file==='string'&&path.basename(file)==='worker.sock')throw Error('Cursor worker isolation was not confirmed');return connect.apply(this,args);};
 const spawn=cp.spawn;cp.spawn=function(file,args,opts){if(file===process.execPath&&Array.isArray(args)&&args.includes(process.argv[1])){const env={...(opts?.env??process.env),...own};if(env.AGENT_CLI_SOCKET_PATH){if(!sockets.has(env.AGENT_CLI_SOCKET_PATH))throw Error('Cursor worker isolation was not confirmed');env.AGENT_CLI_SOCKET_PATH=socket(env.AGENT_CLI_SOCKET_PATH);}opts={...opts,env};}return spawn.call(this,file,args,opts);};
 for(const key of ['PASEO_CURSOR_AUTH_FILE','PASEO_CURSOR_PRELOAD_MARKER','PASEO_CURSOR_ORIGINAL_NODE_OPTIONS','PASEO_CURSOR_ORIGINAL_STORE'])delete process.env[key];
 if(options===undefined)delete process.env.NODE_OPTIONS;else process.env.NODE_OPTIONS=options;

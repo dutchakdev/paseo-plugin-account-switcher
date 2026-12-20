@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -42,6 +43,11 @@ it("isolates Cursor accounts and team state while preserving the user's environm
     }
     expect(sockets.size).toBe(2);
     expect((await run(first,"renamed-worker")).stdout.trim()).toBe("Cursor worker isolation was not confirmed");
+    // No connection reaches another login's worker.
+    let connections=0;const worker=createServer(socket=>{connections++;socket.destroy();});
+    await new Promise<void>(resolve=>worker.listen(join(home,"worker.sock"),resolve));
+    expect((await run(first,"unredirected")).stdout.trim()).toBe("Cursor worker isolation was not confirmed");
+    worker.close();expect(connections).toBe(0);
     expect(JSON.parse((await run(first,"unsplit")).stdout)).toEqual(Array(3).fill("Cursor config isolation was not confirmed"));
     expect(JSON.parse(await readFile(join(shared,"cli-config.json"),"utf8"))).toMatchObject({authInfo:{activeTeamId:303},privacyCache:{privacyMode:0},network:{useHttp1ForAgent:true}});
     expect(await readFile(globalAuth,"utf8")).toBe("system-account");
