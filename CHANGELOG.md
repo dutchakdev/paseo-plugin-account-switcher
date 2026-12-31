@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The account launcher becomes the Claude or Codex CLI instead of waiting beside it, so each running agent uses one Node process less. This needs a Paseo whose Node has `process.execve` (22.15 or newer); on older ones, and for sign-in, the launcher still waits.
+
 ## 0.14.0 - 2026-12-14
 
 ### Added

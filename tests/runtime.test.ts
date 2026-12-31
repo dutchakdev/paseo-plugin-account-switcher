@@ -180,6 +180,53 @@ describe("standalone native-provider launcher", () => {
     expect(result).toEqual({ code: 23, output: "ready\nterminated\n" });
   });
 
+  // process.execve arrived in Node 22.15; older versions keep the launcher as the CLI's parent.
+  describe.skipIf(typeof process.execve !== "function")("on a Node that can exec", () => {
+    it("becomes the CLI, so no launcher waits beside it and the receipt names the process Paseo started", async () => {
+      const { root, store, cli } = await fixture(); const account = await store.add("codex", "Work");
+      await mkdir(account.home, { recursive: true });
+      await store.prepare("agent-1", "codex", account.id);
+      await store.change(registry => { registry.bindings[0].launchAccountId = account.id; registry.bindings[0].launchToken = "launch-1"; });
+      await writeFile(cli, "console.log(process.pid);");
+      await writeLaunchers(store);
+      const child = spawn(launcherPath(root, "codex"), ["app-server"], { env: { ...process.env, PASEO_AGENT_ID: "agent-1" }, stdio: "pipe" });
+      let stdout = "", stderr = "";
+      child.stdout.on("data", data => { stdout += data; }); child.stderr.on("data", data => { stderr += data; });
+      const code = await new Promise((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
+      expect(code).toBe(0); expect(stderr).toBe(""); expect(Number(stdout)).toBe(child.pid);
+      expect(JSON.parse(await readFile(join(root, "receipts", "agent-1.json"), "utf8"))).toMatchObject({ launchToken: "launch-1", pid: child.pid });
+    });
+
+    it("starts the CLI with SIGPIPE at its default, as spawn does", async () => {
+      const { root, store } = await fixture();
+      await store.change(registry => { registry.commands.codex = ["/bin/sh", "-c", "kill -PIPE $$; echo ignored"]; });
+      await writeLaunchers(store);
+      expect(await run(launcherPath(root, "codex"), [], process.env)).toMatchObject({ signal: "SIGPIPE", stdout: "" });
+    });
+  });
+
+  it("leaves a script without a shebang to spawn, because exec would abort the launcher", async () => {
+    const { root, store } = await fixture(); const script = join(root, "plain script");
+    await writeFile(script, "echo \"plain $1\"\n", { mode: 0o755 });
+    await store.change(registry => { registry.commands.codex = [script]; });
+    await writeLaunchers(store);
+    const result = await run(launcherPath(root, "codex"), ["--version"], process.env);
+    // Linux hands such a script to sh; macOS refuses it, and the launcher says so.
+    if (process.platform === "darwin") expect(result).toMatchObject({ code: 1, signal: null, stderr: "Account switcher: Account launcher failed.\n" });
+    else expect(result).toMatchObject({ code: 0, stdout: "plain --version\n", stderr: "" });
+  });
+
+  it("reports a missing CLI and writes no receipt for it", async () => {
+    const { root, store } = await fixture(); const account = await store.add("codex", "Work");
+    await mkdir(account.home, { recursive: true });
+    await store.prepare("agent-1", "codex", account.id);
+    await store.change(registry => { registry.bindings[0].launchAccountId = account.id; registry.commands.codex = [join(root, "missing-cli")]; });
+    await writeLaunchers(store);
+    const result = await run(launcherPath(root, "codex"), ["app-server"], { ...process.env, PASEO_AGENT_ID: "agent-1" });
+    expect(result.code).toBe(1); expect(result.stderr).toContain("Could not start the configured provider CLI.");
+    await expect(stat(join(root, "receipts", "agent-1.json"))).rejects.toThrow();
+  });
+
   it("runs official isolated login and records completion only after its exit", async () => {
     const { root, store } = await fixture(); const account = await store.add("codex", "Login");
     await mkdir(account.home, { recursive: true });

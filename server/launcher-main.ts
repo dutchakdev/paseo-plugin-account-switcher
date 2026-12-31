@@ -1,5 +1,7 @@
 import { profileHome, validProfile } from "./profile-home";
 import { spawn } from "node:child_process";
+import { constants } from "node:fs";
+import { access, open } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { readRegistry } from "./store";
 import { assertManagedCommand, buildAccountEnv, prepareProfile } from "./profiles";
@@ -10,6 +12,24 @@ class LauncherError extends Error {}
 let loginCompletion: { path: string; loginToken: string } | undefined;
 async function finishLogin(exitCode: number): Promise<void> {
   if (loginCompletion) await atomicWrite(loginCompletion.path, JSON.stringify({ loginToken: loginCompletion.loginToken, exitCode, finishedAt: new Date().toISOString() }));
+}
+
+// ELF, then Mach-O: 64-bit, and universal with 32- or 64-bit offsets.
+const BINARY_MAGIC = ["7f454c46", "cffaedfe", "cafebabe", "cafebabf"];
+/**
+ * Whether this process can become the CLI. On Node 24 a failed process.execve aborts instead of throwing, so a file it
+ * would refuse, one that is missing or neither a binary nor a script with a shebang, is left to spawn and its errors.
+ */
+async function canExec(file: string): Promise<boolean> {
+  if (typeof process.execve !== "function") return false;
+  try {
+    await access(file, constants.X_OK);
+    const handle = await open(file, "r");
+    try {
+      const { buffer, bytesRead } = await handle.read(Buffer.alloc(4), 0, 4, 0);
+      return bytesRead === 4 && (buffer.toString("latin1", 0, 2) === "#!" || BINARY_MAGIC.includes(buffer.toString("hex")));
+    } finally { await handle.close(); }
+  } catch { return false; }
 }
 
 async function main(): Promise<void> {
@@ -64,6 +84,18 @@ async function main(): Promise<void> {
     }
   }
   if (login) args = provider === "claude" ? ["auth", "login", "--claudeai"] : args[2] === "--browser" ? ["login"] : ["login", "--device-auth"];
+  const writeReceipt = async (pid: number | undefined) => {
+    if (login || !binding || !account || !agentId) return;
+    await atomicWrite(join(root, "receipts", `${encodeURIComponent(agentId)}.json`), JSON.stringify({ accountId: account.id, launchToken: binding.launchToken, pid, at: new Date().toISOString() }));
+  };
+  // A sign-in needs this process afterwards, to record how it ended. An agent's CLI does not, so it takes this process
+  // over, PID included, instead of leaving a Node process waiting beside it for the whole session.
+  if (!login && await canExec(command[0])) {
+    await writeReceipt(process.pid);
+    // Node ignores SIGPIPE, and exec would pass that on; a handled signal goes back to its default.
+    process.on("SIGPIPE", () => {});
+    process.execve!(command[0], [...command, ...args], env);
+  }
   const child = spawn(command[0], [...command.slice(1), ...args], { env, stdio: "inherit" });
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   const forward = new Map<NodeJS.Signals, () => void>();
@@ -72,11 +104,9 @@ async function main(): Promise<void> {
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolveExit, reject) => {
     child.once("error", () => reject(new LauncherError("Could not start the configured provider CLI.")));
     child.once("spawn", () => {
-      if (!login && binding && account && agentId) {
-        receipt = atomicWrite(join(root, "receipts", `${encodeURIComponent(agentId)}.json`), JSON.stringify({ accountId: account.id, launchToken: binding.launchToken, pid: child.pid, at: new Date().toISOString() }));
-        // A receipt failure cannot be treated as a successful identity switch.
-        receipt.catch(() => { child.kill("SIGTERM"); });
-      }
+      receipt = writeReceipt(child.pid);
+      // A receipt failure cannot be treated as a successful identity switch.
+      receipt.catch(() => { child.kill("SIGTERM"); });
     });
     child.once("close", (code, signal) => resolveExit({ code, signal }));
   });
