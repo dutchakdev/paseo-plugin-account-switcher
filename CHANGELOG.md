@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The composer shows the starting account picker and current account name without waiting for cached usage limits.
+
 ## 0.14.0 - 2026-12-14
 
 ### Added

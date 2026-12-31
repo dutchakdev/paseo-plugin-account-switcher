@@ -134,14 +134,21 @@ export function createClientRuntime(client: PluginClientContext, icon: PluginBut
     if (loadingData) { queuedRefresh = true; return; }
     loadingData = true;
     try {
+      let usagePending = true;
+      const accounts = client.rpc(listAccounts, {});
       // Read cached usage without renewing the visible-panel lease from a closed pill.
-      const results = await Promise.allSettled([client.rpc(listAccounts, {}), client.rpc(listUsage, {})]);
+      const limits = client.rpc(listUsage, {}).finally(() => { usagePending = false; });
+      const preview = accounts.then((next) => {
+        if (stopped) return;
+        state = next;
+        if (usagePending) { updateAllPills(); notify(); }
+      });
+      const [accountsResult, usageResult, previewResult] = await Promise.allSettled([accounts, limits, preview]);
       if (stopped) return;
-      const [accountsResult, usageResult] = results;
-      if (accountsResult.status === "fulfilled") state = accountsResult.value;
       if (usageResult.status === "fulfilled") usage = usageResult.value.accounts;
       dataError = accountsResult.status === "rejected" ? `Could not refresh accounts: ${errorMessage(accountsResult.reason)}`
-        : usageResult.status === "rejected" ? `Could not refresh limits: ${errorMessage(usageResult.reason)}` : null;
+        : usageResult.status === "rejected" ? `Could not refresh limits: ${errorMessage(usageResult.reason)}`
+        : previewResult.status === "rejected" ? `Could not refresh account switchers: ${errorMessage(previewResult.reason)}` : null;
       updateAllPills(); syncDefaultItems(); notify();
     } catch (error) {
       if (!stopped) { dataError = `Could not refresh account switchers: ${errorMessage(error)}`; notify(); }

@@ -45,6 +45,27 @@ function harness(listResult: Promise<unknown> = Promise.resolve(page), accountSt
 afterEach(() => vi.useRealTimers());
 
 describe("composer registration lifecycle", () => {
+  it("shows composer accounts while limits are pending and coalesces queued refreshes", async () => {
+    const limits = deferred<{ accounts: [] }>();
+    const host = harness();
+    const rpc = vi.mocked(host.context.rpc);
+    rpc.mockResolvedValueOnce(state).mockReturnValueOnce(limits.promise);
+    const runtime = createClientRuntime(host.context, () => null);
+    let published: AccountState | undefined;
+    runtime.subscribe(() => { published = runtime.getAccounts(); });
+    try {
+      await flush();
+      expect(published).toBe(state);
+      expect(host.update.mock.lastCall?.[0].label ?? host.add.mock.lastCall?.[0].button.label).toContain("System");
+      runtime.refresh(); runtime.refresh(); await flush();
+      expect(rpc).toHaveBeenCalledTimes(2);
+      limits.resolve({ accounts: [] }); await flush();
+      expect(rpc.mock.calls.map(([contract]) => contract.name)).toEqual([
+        "accounts.list", "usage.list", "accounts.list", "usage.list",
+      ]);
+    } finally { runtime.stop(); }
+  });
+
   it("lets the host assign the observation ID and releases it once on disposal", async () => {
     vi.useFakeTimers();
     const release = vi.fn(async () => {});
